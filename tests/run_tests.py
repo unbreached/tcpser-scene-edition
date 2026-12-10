@@ -13,6 +13,7 @@ byte streams. The pty test needs a pty (macOS/Linux) and is skipped elsewhere.
 import os
 import re
 import select
+import shutil
 import signal
 import socket
 import subprocess
@@ -224,6 +225,28 @@ def t_bs_gate():
         v.close(); c.close()
     finally:
         srv.stop()
+
+
+@test("screen files (-P, -G): the caller gets the file bytes and nothing after them (no line end that scrolls a picture)")
+def t_screen_files():
+    d = tempfile.mkdtemp()
+    pre = os.path.join(d, "pre.seq"); ok = os.path.join(d, "ok.seq")
+    PRE = b"\x93" + b"\xa6" * 999          # a full 40x25 screen less one cell
+    OK = b"\x1e" + b"\xa0" * 999
+    open(pre, "wb").write(PRE); open(ok, "wb").write(OK)
+    srv = Server("-x", "-I", "-P", pre, "-G", ok)
+    try:
+        v = srv.vice()
+        c = srv.caller()
+        got = rd(c, 1.5)
+        assert got == PRE, f"banner: {len(got)} bytes, tail {got[-6:]!r}"
+        c.sendall(b"\x14\x14")
+        got = rd(c, 2.0)
+        assert got == b"\x93" + OK, f"granted screen: {len(got)} bytes, tail {got[-6:]!r}"
+        v.close(); c.close()
+    finally:
+        srv.stop()
+        shutil.rmtree(d, ignore_errors=True)
 
 
 @test("password gate (-k): wrong guesses drop, -F failures block the IP, right password rings")

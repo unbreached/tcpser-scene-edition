@@ -662,8 +662,9 @@ static void send_access_granted(modem_config *cfg, int fd, int delay_us) {
     obuf_t o; ob_init(&o, fd);
     ob_byte(&o, 147);            /* PETSCII CLR/HOME */
     ob_flush(&o);
+    /* the file is sent as it is: nothing after it. Two line ends used to
+     * follow, and they scrolled a full-screen picture up by two rows. */
     (void)writeFile(cfg->access_granted_file, fd);
-    { obuf_t t; ob_init(&t, fd); ob_str(&t, "\r\n\r\n"); ob_flush(&t); }
     if(delay_us > 0) usleep(delay_us);
     return;
   }

@@ -454,3 +454,6 @@
             person at the keyboard. The allowlist now means only "never
             blocked, never rate limited"; a failed gate from an allowlisted
             address is not counted towards a block
+  SCREENS:  nothing is sent after a -G access-granted file any more. Two
+            line ends used to follow it, and they scrolled a full-screen
+            picture up by two rows
