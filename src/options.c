@@ -116,8 +116,8 @@ const opt_desc OPTS[] = {
 
   { LO_BLOCKLIST, "blocklist", OPT_ARG, "FILE", G_FILES, "persistent IP blocklist [./tcpser.blocklist]",
     "Persistent IP blocklist (default `tcpser.blocklist` in the working directory).", "TCPSER_BLOCKLIST", 0 },
-  { LO_ALLOWLIST, "allowlist", OPT_ARG, "FILE", G_FILES, "IPs that skip blocklist, rate limit and gate",
-    "Allowlist of IPs that skip the blocklist, the rate limiter and the gate; they still see the banner (default `tcpser.allowlist` in the working directory).", "TCPSER_ALLOWLIST", 0 },
+  { LO_ALLOWLIST, "allowlist", OPT_ARG, "FILE", G_FILES, "IPs never blocked or rate limited",
+    "Allowlist of IPs that are never blocked or rate limited; they still pass the gate like everyone else (default `tcpser.allowlist` in the working directory).", "TCPSER_ALLOWLIST", 0 },
   { LO_IP232_BIND, "ip232-bind", OPT_ARG, "ADDR", G_FILES, "bind address of the -v listener [127.0.0.1]",
     "Bind address of the `-v` (ip232) listener (default `127.0.0.1`).", "TCPSER_IP232_BIND", 0 },
   { 'Z', "analyze", OPT_FLAG, NULL, G_FILES, "RS232 analyzer (diagnose wiring; needs -d)",

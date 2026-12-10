@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: GPL-2.0" src="https://img.shields.io/badge/license-GPL--2.0-blue"></a>
-  <img alt="Version 1.4.5" src="https://img.shields.io/badge/version-1.4.5-ff2bd6">
+  <img alt="Version 1.4.6" src="https://img.shields.io/badge/version-1.4.6-ff2bd6">
   <img alt="Language: C" src="https://img.shields.io/badge/language-C-29f6ff">
   <img alt="Platforms" src="https://img.shields.io/badge/runs%20on-Linux%20%7C%20Raspberry%20Pi%20%7C%20macOS%20%7C%20BSD-26ff8f">
   <img alt="Hardware" src="https://img.shields.io/badge/C64-SwiftLink%20%7C%20Turbo232%20%7C%20GLINK232%20%7C%20userport-ffb020">
@@ -124,7 +124,7 @@ level shifter. No libraries beyond libc and pthreads.
 | | |
 |---|---|
 | 🛡️ **Bot gate** | Callers must press BACKSPACE twice (`-x`) or type a password (`-k`) before the modem rings. Scanners and bots never touch the serial port. |
-| 🚫 **Blocklist / allowlist** | Persistent IP blocklist with automatic blocking after N gate failures, per-IP rate limiting, and an allowlist for friends that skips the gate. |
+| 🚫 **Blocklist / allowlist** | Persistent IP blocklist with automatic blocking after N gate failures, per-IP rate limiting, and an allowlist for friends who are never blocked or rate limited. |
 | 📟 **Terminal dashboard** | Full-screen monitor (`-M`): link state, activity LEDs, hex + ASCII traffic, connection history, hotkeys to hang up or block. |
 | 🌐 **Web dashboard + metrics** | `-H` serves a live page (Server-Sent Events), a JSON API and a Prometheus `/metrics` endpoint. Loopback and token-protected by default. |
 | 🔔 **Webhooks** | Discord, Slack, ntfy or any JSON endpoint on connect, disconnect, gate failure and block. Secrets never appear in `ps`. |
@@ -170,7 +170,7 @@ Destructive hotkeys ask `y/N`.
 | `H` | Hang up the caller on the marked line |
 | `R` | Reset the marked line's modem (same as `ATZ`) |
 | `0`–`7` | Mark a line for `H` and `R` on a multi-line BBS (default: the line with a caller) |
-| `A` | Allow the caller (or the latest one): skips gate, rate limit and blocklist |
+| `A` | Allow the caller (or the latest one): never blocked or rate limited |
 | `G` | Graphs page |
 | `B` | Blocklist + allowlist page (`X` there removes the last allowlist entry) |
 | `U` | Clear all timed blocks |
@@ -237,7 +237,7 @@ Everything below runs **before** any byte reaches the serial port.
 | Gate timeout / failures | `-W 20` · `-F 3` | after `-F` failures the IP is blocked permanently |
 | Rate limiting | built in | 5 s minimum between attempts from one IP; five rate-limited attempts in a row earn a 10-minute timed block (not written to the file; `U` / F9 clears them) |
 | Blocklist | `TCPSER_BLOCKLIST=/var/lib/tcpser/tcpser.blocklist` | one IPv4 per line, `#` comments, atomic append, reloaded on change |
-| Allowlist | `TCPSER_ALLOWLIST=…` | trusted IPs skip gate, rate limit and blocklist |
+| Allowlist | `TCPSER_ALLOWLIST=…` | trusted IPs are never blocked or rate limited |
 | Gate hook | `-E gate_success_log` | a script **name** in `/usr/local/tcpser/scripts/`; runs detached, caller IP in `TCPSER_PEER_IP`; see [`samples/scripts/README.md`](samples/scripts/README.md) |
 | Web dashboard exposure | `TCPSER_DASH_BIND` · `TCPSER_DASH_TOKEN` · `TCPSER_DASH_TRAFFIC` | loopback by default; a token is required to expose it; visit `/?token=…` once and the browser keeps an HttpOnly SameSite cookie, so the token never stays in the address bar or proxy logs; payload preview is opt-in because it can contain what callers type |
 | ip232 (`-v`) listener | `TCPSER_IP232_BIND` | the emulator side is the *trusted* modem channel: loopback by default, never expose it unprotected |
@@ -482,7 +482,7 @@ The tables below are generated from the binary (`make docs`).
 | Option | Config key | Description |
 |--------|------------|-------------|
 | `--blocklist FILE` | `blocklist` | Persistent IP blocklist (default `tcpser.blocklist` in the working directory). Also `TCPSER_BLOCKLIST`. |
-| `--allowlist FILE` | `allowlist` | Allowlist of IPs that skip the blocklist, the rate limiter and the gate; they still see the banner (default `tcpser.allowlist` in the working directory). Also `TCPSER_ALLOWLIST`. |
+| `--allowlist FILE` | `allowlist` | Allowlist of IPs that are never blocked or rate limited; they still pass the gate like everyone else (default `tcpser.allowlist` in the working directory). Also `TCPSER_ALLOWLIST`. |
 | `--ip232-bind ADDR` | `ip232-bind` | Bind address of the `-v` (ip232) listener (default `127.0.0.1`). Also `TCPSER_IP232_BIND`. |
 | `-Z`, `--analyze` | `analyze` | RS232 analyzer: diagnose adapter wiring (needs `-d`). |
 <!-- options:end -->

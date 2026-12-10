@@ -128,7 +128,7 @@ speed  = 38400
 | Variable | Option | Effect | Default |
 |----------|--------|--------|---------|
 | `TCPSER_BLOCKLIST` | `--blocklist` | persistent IP blocklist file | `tcpser.blocklist` in the working directory |
-| `TCPSER_ALLOWLIST` | `--allowlist` | IPs that skip blocklist, rate limit and gate | `tcpser.allowlist` in the working directory |
+| `TCPSER_ALLOWLIST` | `--allowlist` | IPs never blocked or rate limited | `tcpser.allowlist` in the working directory |
 | `TCPSER_DASH_BIND` | `--web-bind` | web console bind address | `127.0.0.1` |
 | `TCPSER_DASH_TOKEN` | `--web-token` | require `?token=…` once to sign in | none |
 | `TCPSER_DASH_HOST` | `--web-host` | host names accepted in `Host` when no token is set | IP addresses and `localhost` only |
@@ -236,7 +236,7 @@ speed  = 38400
 | Option | Config key | Description |
 |--------|------------|-------------|
 | `--blocklist FILE` | `blocklist` | Persistent IP blocklist (default `tcpser.blocklist` in the working directory). Also `TCPSER_BLOCKLIST`. |
-| `--allowlist FILE` | `allowlist` | Allowlist of IPs that skip the blocklist, the rate limiter and the gate; they still see the banner (default `tcpser.allowlist` in the working directory). Also `TCPSER_ALLOWLIST`. |
+| `--allowlist FILE` | `allowlist` | Allowlist of IPs that are never blocked or rate limited; they still pass the gate like everyone else (default `tcpser.allowlist` in the working directory). Also `TCPSER_ALLOWLIST`. |
 | `--ip232-bind ADDR` | `ip232-bind` | Bind address of the `-v` (ip232) listener (default `127.0.0.1`). Also `TCPSER_IP232_BIND`. |
 | `-Z`, `--analyze` | `analyze` | RS232 analyzer: diagnose adapter wiring (needs `-d`). |
 <!-- options:end -->

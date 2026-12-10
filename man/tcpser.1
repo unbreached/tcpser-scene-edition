@@ -190,7 +190,7 @@ Draw the terminal dashboard with ASCII glyphs even in a UTF\-8 locale. Also the 
 Persistent IP blocklist (default \fBtcpser.blocklist\fP in the working directory). Also the environment variable \fBTCPSER_BLOCKLIST\fP.
 .TP
 \fB\-\-allowlist\fP \fIFILE\fP
-Allowlist of IPs that skip the blocklist, the rate limiter and the gate; they still see the banner (default \fBtcpser.allowlist\fP in the working directory). Also the environment variable \fBTCPSER_ALLOWLIST\fP.
+Allowlist of IPs that are never blocked or rate limited; they still pass the gate like everyone else (default \fBtcpser.allowlist\fP in the working directory). Also the environment variable \fBTCPSER_ALLOWLIST\fP.
 .TP
 \fB\-\-ip232\-bind\fP \fIADDR\fP
 Bind address of the \fB\-v\fP (ip232) listener (default \fB127.0.0.1\fP). Also the environment variable \fBTCPSER_IP232_BIND\fP.
@@ -276,7 +276,7 @@ Default persistent IP blocklist.  Override with TCPSER_BLOCKLIST
 environment variable.
 .TP
 .I data/tcpser.allowlist
-Trusted IPs that skip the blocklist, rate limiter and gate.  Override
+Trusted IPs that are never blocked or rate limited.  Override
 with TCPSER_ALLOWLIST.
 .TP
 .I data/*.seq

@@ -3,7 +3,7 @@
  *   GET  /api/events            SSE "status" events (same JSON)
  *   POST /api/line/<n>/hangup   hang up the caller on line n   (X-Requested-With: tcpser)
  *   POST /api/unblock           clear timed blocks
- *   POST /api/allow/<ip>        add an address to the allowlist (skips the gate)
+ *   POST /api/allow/<ip>        add an address to the allowlist (never blocked or rate limited)
  *   POST /api/unallow/<ip>      remove it again
  * Screens: F2 status, F3 callers, F4 traffic, F6 security (also keys 1-4).
  * Everything caller-derived is rendered with textContent, never innerHTML. */
@@ -130,7 +130,7 @@
   }
   const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
   function actBtn(text, cls, fn) { const b = document.createElement("button"); b.type = "button"; b.className = "act" + (cls ? " " + cls : ""); b.textContent = text; b.onclick = fn; return b; }
-  const allowIp = (ip) => ask(`ALLOW ${ip}? IT WILL SKIP THE GATE AND THE BLOCKLIST`, () => act("/api/allow/" + ip, `${ip} ALLOWED`));
+  const allowIp = (ip) => ask(`ALLOW ${ip}? IT WILL NEVER BE BLOCKED OR RATE LIMITED`, () => act("/api/allow/" + ip, `${ip} ALLOWED`));
   const unallowIp = (ip) => ask(`REMOVE ${ip} FROM THE ALLOWLIST?`, () => act("/api/unallow/" + ip, `${ip} REMOVED FROM THE ALLOWLIST`));
   function renderAllowlist(al) {
     const ul = $("allowlist"); ul.textContent = ""; $("allow-empty").hidden = al.length > 0; $("allow-count").textContent = al.length ? String(al.length) : "";

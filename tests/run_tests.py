@@ -795,7 +795,7 @@ def t_web_guard():
         srv.stop()
 
 
-@test("allowlist from the web console: allow an IP, it skips the gate at once, remove it again")
+@test("allowlist from the web console: allow an IP, it still passes the gate but is never blocked, remove it again")
 def t_allow_api():
     wport = free_port()
     srv = Server("-x", "-I", "-H", str(wport))
@@ -841,12 +841,15 @@ def t_allow_api():
         text = open(path).read()
         assert text == "# friends\n203.0.113.9\n127.0.0.1\n", f"allowlist file: {text!r}"
         assert b'"allowlist":["203.0.113.9","127.0.0.1"]' in status(), "allowlist missing from /api/status"
-        # allowed: the modem rings without the BACKSPACE gate
+        # allowed is not exempt from the gate: no ring until two BACKSPACEs
         v = srv.vice(); c = srv.caller()
-        r = rd(v, 4.0, until=b"RING")
-        assert b"RING" in r, f"allowed caller still had to pass the gate: {r!r}"
-        seen = rd(c, 1.0)
+        r = rd(v, 2.5, until=b"RING")
+        assert b"RING" not in r, f"allowed caller got through without the gate: {r!r}"
+        seen = rd(c, 0.5)
         assert b"READY." in seen, f"allowed caller did not get the pre-connect banner: {seen[:80]!r}"
+        c.sendall(b"\x14\x14")
+        r = rd(v, 4.0, until=b"RING")
+        assert b"RING" in r, f"allowed caller passed the gate but the modem did not ring: {r!r}"
         c.close(); v.close(); time.sleep(0.5)
         r = post(b"/api/unallow/127.0.0.1")
         assert r.startswith(b"HTTP/1.1 200") and b'"changed":true' in r, r[:200]

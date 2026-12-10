@@ -82,7 +82,7 @@ static void ensure_blocks_init(void) {
   pthread_once(&blocks_once, init_blocks_once);
 }
 
-/* IP allowlist — trusted IPs that skip the gate.
+/* IP allowlist — trusted IPs that are never blocked or rate limited.
  * One IP per line, same format as blocklist.
  * Set TCPSER_ALLOWLIST env var or use data/tcpser.allowlist.
  */
@@ -952,15 +952,10 @@ static void *gate_thread(void *arg) {
   // 1) banner immediately upon TCP accept (BEFORE any serial/modem traffic).
   //    Every caller gets it, allowlisted or not: it is the BBS's front door.
   send_preconnect_banner(cfg);
-  if(!cfg->gate_trusted) {
-    // 2) optional bot gate
-    result = preconnect_gate(g);
-  } else if(cfg->gate_mode != 0) {
-    // allowlisted: nothing to type, but the same screens in the same order.
-    // A short pause first, or the granted screen wipes the banner unseen.
-    usleep(1500000);
-    if(!cfg->gate_abort) send_access_granted(cfg, g->fd, 400000);
-  }
+  // 2) optional bot gate. Everyone passes it, allowlisted or not: the
+  //    allowlist exempts an address from the blocklist and the rate limit,
+  //    never from proving there is a person at the keyboard.
+  result = preconnect_gate(g);
   if(result == GATE_PASS) {
     baud = baud_menu_ask(g);
     if(baud == -2) result = GATE_GONE;
@@ -1001,10 +996,10 @@ int accept_connection(modem_config *cfg) {
   snprintf(cfg->last_peer, sizeof(cfg->last_peer), "%s", cfg->line_data.peer_ip);
   dashboard_stat_connection(cfg->line_data.peer_ip);
 
-  /* Allowlisted IPs skip blocklist, rate limit, and gate */
+  /* Allowlisted IPs skip the blocklist and the rate limit (not the gate) */
   int is_trusted = ip_is_allowed(cfg->line_data.peer_ip);
   if(is_trusted) {
-    LOG(LOG_INFO, "Allowlisted IP %s — skipping gate", cfg->line_data.peer_ip);
+    LOG(LOG_INFO, "Allowlisted IP %s: not subject to the blocklist or the rate limit", cfg->line_data.peer_ip);
   } else {
     /* Drop immediately if blocked (no banner, no gate, no serial) */
     if(ip_is_blocked(cfg->line_data.peer_ip)) {
@@ -1092,7 +1087,7 @@ static void gate_finish(modem_config *cfg) {
     dashboard_stat_gate(0, peer);
     connlog_event(peer, CONNLOG_GATE_FAIL);
     webhook_notify("GATE_FAIL", peer);
-    ip_note_fail(peer, cfg->gate_max_fails, 600);
+    if(!cfg->gate_trusted) ip_note_fail(peer, cfg->gate_max_fails, 600);   /* allowlisted: never blocked */
     line_disconnect(&cfg->line_data);
     LOG(LOG_INFO, "Pre-connect gate failed for %s; disconnected before touching serial", peer);
     return;

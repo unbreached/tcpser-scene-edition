@@ -801,7 +801,7 @@ static void draw_blocklist_page(int top, int h) {
     int m = allowlist_list(al, 64), per = (W - 4) / 17, arows = ah - 3;
     if(per < 1) per = 1;
     for(int i = 0; i < m && i / per < arows; i++) tui_put(at + 1 + i / per, 2 + (i % per) * 17, TC_OK, al[i]);
-    if(m == 0) tui_putn(at + 1, 2, TC_DIM, "NOBODY ALLOWED YET: THESE ADDRESSES SKIP THE GATE AND THE BLOCKLIST", W - 4);
+    if(m == 0) tui_putn(at + 1, 2, TC_DIM, "NOBODY ALLOWED YET: THESE ADDRESSES ARE NEVER BLOCKED OR RATE LIMITED", W - 4);
     tui_putn(at + ah - 2, 2, TC_DIM, "A=ALLOW THE LATEST CALLER   X=REMOVE THE LAST ENTRY   U=CLEAR TIMED BLOCKS   S OR ESC=BACK", W - 4);
   } else tui_put(top + bh - 2, 2, TC_DIM, "U=CLEAR TIMED BLOCKS   S OR ESC=BACK");
 }
@@ -812,7 +812,7 @@ static void draw_help_page(int top, int h) {
     "H  HANG UP THE CALLER ON THE MARKED LINE (ASKS Y/N)",
     "R  RESET THE MARKED LINE'S MODEM, LIKE ATZ (ASKS Y/N)",
     "0-7  MARK A LINE FOR H AND R (MULTI-LINE; DEFAULT: THE CALLER)",
-    "A  ALLOW THE CALLER (OR THE LATEST ONE): SKIPS GATE AND BLOCKLIST",
+    "A  ALLOW THE CALLER (OR THE LATEST ONE): NEVER BLOCKED OR RATE LIMITED",
     "G  GRAPHS PAGE: THROUGHPUT, TRAFFIC PER MINUTE, CALLS, TOP SOURCES",
     "B  BLOCKLIST + ALLOWLIST PAGE   U  CLEAR TIMED BLOCKS (ASKS Y/N)",
     "P  PALETTE COLOR / GREEN / AMBER / WHITE",
@@ -1373,7 +1373,7 @@ void dashboard_check_keyboard(void) {
           case 'r': line_msg(g_confirm_line, MSG_RESET); set_msg("LINE %d: MODEM RESET SENT (ATZ)", g_confirm_line); break;
           case 'u': { int n = blocklist_unblock_all_timed(); set_msg("CLEARED %d TIMED BLOCK(S)", n); break; }
           case 'a': { int rc = allowlist_add(g_confirm_ip);
-                      if(rc == 0) { set_msg("%s ALLOWED: SKIPS THE GATE FROM NOW ON", g_confirm_ip); note_locked("%s added to the allowlist", g_confirm_ip); }
+                      if(rc == 0) { set_msg("%s ALLOWED: NEVER BLOCKED FROM NOW ON", g_confirm_ip); note_locked("%s added to the allowlist", g_confirm_ip); }
                       else set_msg(rc == 1 ? "%s IS ALREADY ALLOWED" : rc == -3 ? "ALLOWLIST IS FULL" : "CANNOT WRITE THE ALLOWLIST FILE", g_confirm_ip);
                       break; }
           case 'x': { int rc = allowlist_remove(g_confirm_ip);
@@ -1418,7 +1418,7 @@ void dashboard_check_keyboard(void) {
         if(!ip || !ip[0]) { set_msg("NO CALLER TO ALLOW YET"); break; }
         if(allowlist_has(ip)) { set_msg("%s IS ALREADY ALLOWED", ip); break; }
         snprintf(g_confirm_ip, sizeof(g_confirm_ip), "%.19s", ip);
-        snprintf(q, sizeof(q), "ALLOW %s (SKIPS GATE AND BLOCKLIST)", g_confirm_ip);
+        snprintf(q, sizeof(q), "ALLOW %s (NEVER BLOCKED OR RATE LIMITED)", g_confirm_ip);
         ask_confirm('a', q);
         break; }
       case 'x': case 'X': {

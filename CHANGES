@@ -442,10 +442,15 @@
 1.4.5
   BANNER:   the pre-connect banner (-P, or the built-in one) is sent to every
             caller. An allowlisted address used to skip it together with the
-            gate; it now sees the banner, then the access-granted screen,
-            without having to type anything
+            gate
   BUSY:     a caller who gets the all-lines-busy screen (-B) stays connected
             for --busy-hold seconds (default 8, 0 = hang up at once) so the
             picture can be seen before the terminal program prints its own
             "disconnected" line and scrolls it. At most 8 callers are held at
             a time
+1.4.6
+  GATE:     everyone passes the gate (-x / -k), allowlisted or not: it is
+            there to stop bots, and an allowlisted address is no proof of a
+            person at the keyboard. The allowlist now means only "never
+            blocked, never rate limited"; a failed gate from an allowlisted
+            address is not counted towards a block

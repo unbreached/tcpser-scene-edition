@@ -553,7 +553,7 @@ static void handle_request(int fd) {
       send_response(fd, 200, "application/json; charset=utf-8", NULL, msg, strlen(msg)); close(fd); return;
     }
     /* allowlist: /api/allow/<ipv4> and /api/unallow/<ipv4>. An allowed address
-     * skips the gate, so this sits behind the same guards as hang up. */
+     * is never blocked, so this sits behind the same guards as hang up. */
     if(strncmp(path, "/api/allow/", 11) == 0 || strncmp(path, "/api/unallow/", 13) == 0) {
       int add = path[5] == 'a';
       char ip[32]; snprintf(ip, sizeof(ip), "%.31s", path + (add ? 11 : 13));
