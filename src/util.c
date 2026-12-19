@@ -51,7 +51,7 @@ int writeFile(char *name, int fd) {
         waited_ms += 250;
         continue;
       }
-      LOG(LOG_WARN, "Write of file %s interrupted: %s", name, w < 0 ? strerror(errno) : "stalled");
+      LOG(LOG_WARN, "Sending file %s to caller interrupted: %s", name, w < 0 ? strerror(errno) : "stalled");
       rc = -1;
       break;
     }
