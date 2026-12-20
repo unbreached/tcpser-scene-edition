@@ -123,11 +123,14 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then test "$GITHUB_REF_NAME" = "v$version"; fi
           shasum -a 256 -c SHA256SUMS
           test -s "tcpser-scene-edition-$version-$TARGET.tar.gz"
-          if [ "$TARGET" != linux-x86_64 ]; then rm ./*-source.tar.gz; fi
+          # Stage a flat artifact so all four downloads share one directory.
+          mkdir "$GITHUB_WORKSPACE/bundles"
+          mv ./*-"$TARGET".tar.gz "$GITHUB_WORKSPACE/bundles/"
+          if [ "$TARGET" = linux-x86_64 ]; then mv ./*-source.tar.gz "$GITHUB_WORKSPACE/bundles/"; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-${{ matrix.target }}
-          path: dist/*/*.tar.gz
+          path: bundles/
           if-no-files-found: error
           retention-days: 7
 
