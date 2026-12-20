@@ -78,8 +78,10 @@ button { font: inherit; }
 
 /* screen tabs: a menu line, the active screen in reverse video */
 .tabs { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; padding: 4px 0 2px; }
-.tabs button { background: transparent; border: 0; color: var(--fg); padding: 0 6px; cursor: pointer; text-shadow: inherit; letter-spacing: 1px; }
-.tabs button b { color: var(--yel); font-weight: 700; }
+.tabs .dashboard-link { display: inline-flex; align-items: center; min-height: 28px; text-decoration: none; }
+.tabs .dashboard-link:hover, .tabs .dashboard-link:focus-visible { text-decoration: underline; }
+.tabs button, .tabs .dashboard-link { background: transparent; border: 0; color: var(--fg); padding: 0 6px; cursor: pointer; text-shadow: inherit; letter-spacing: 1px; }
+.tabs button b, .tabs .dashboard-link b { color: var(--yel); font-weight: 700; }
 .tabs button.on { background: var(--rev-bg); color: var(--rev-fg); text-shadow: none; }
 .tabs button.on b { color: var(--rev-fg); }
 .tabs button:hover:not(.on), .tabs button:focus-visible { color: var(--fg-hi); outline: none; text-decoration: underline; }
@@ -291,7 +293,7 @@ a { color: var(--tur); }
   .visits dl { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fit,minmax(12ch,1fr)); }
 }
 @media (max-width: 640px) {
-  .tabs .link { grid-column: 2; align-self: center; padding: 0 6px; }
+  .tabs .dashboard-link { min-height: 40px; }
   .tune { gap: 8px; }
   #channel { min-height: 40px; }
 }

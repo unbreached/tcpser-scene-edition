@@ -90,8 +90,8 @@ sequenceDiagram
 
 **New in [1.6.0](docs/RELEASE-1.6.0.md)** · Explore the console with
 `./tcpser demo` and open [127.0.0.1:8080](http://127.0.0.1:8080/).
-Press **5** for the PETSCII monitor and connection timeline, or **F3**
-for caller statistics. The demo uses sample calls and opens only a local
+Press **6** for the [rotating dashboard](http://127.0.0.1:8080/dashboard),
+**5** for the PETSCII monitor and timeline, or **F3** for caller statistics. The demo uses sample calls and opens only a local
 web port. Stop it with Ctrl-C.
 
 After `make`, run `./tcpser` to check the default config and exit. It uses
@@ -219,6 +219,7 @@ bytes in and out per minute for 60 min), totals, recent callers, a live
 traffic feed with PETSCII / ASCII / hex views, the blocklist and system
 events, updated every 2 s over Server-Sent Events. Use keys 1–5 for Status
 (F2), Callers (F3), Traffic (F4), Security (F6) and Monitor (5).
+Press **6** to open the [full-screen dashboard](#full-screen-dashboard).
 F5 refreshes the screen. Other shortcuts include F7 palette (colour / green / amber / white), F8 hang
 up, F9 clear timed blocks, F12 sign out and revoke this session. Confirm
 with Y or N, or tap the buttons. The timer starts when the BBS answers. With multiple callers, F8 takes you to
@@ -226,7 +227,9 @@ the line controls so you can choose whom to disconnect. Name it with `TCPSER_DAS
 
 | Endpoint | Returns |
 |----------|---------|
-| `/` | dashboard and sign-in form |
+| `/` | console and sign-in form |
+| `/dashboard` | read-only display with rotating panels |
+| `/api/dashboard` | display data with line states, aggregate counts and 60 one-second traffic samples |
 | `/api/status` | Lines with timelines, gate, stats, analytics, history, traffic, blocklist and events |
 | `/api/screen/N` | Current 40×25 frame for line N when enabled, operator only |
 | `/api/events` | SSE `status` events every 2 s |
@@ -261,6 +264,26 @@ in `src/web/` and is embedded into the binary at build time.
 <p align="center">
   <img src="docs/img/terminal-graphs.png" alt="tcpser terminal dashboard, graphs page: throughput per second, traffic per minute, calls per hour, top sources" width="900">
 </p>
+### Full-screen dashboard
+
+Open [`/dashboard`](http://127.0.0.1:8080/dashboard) on the console host or
+press **6**. The top half tracks modem lines, connected time, traffic and
+totals. The lower panels rotate through calls, caller patterns, security
+and line events. More than four modems appear in rotating groups of four.
+
+- **F** toggles full screen. If the browser declines, the display fills
+  the window. Move the pointer or press a key to bring the controls back.
+- **←** and **→** select panels. **Pause** holds the panel while live data
+  keeps updating. Choose 10, 15, 30 or 60 seconds between changes. The
+  default is 15 seconds. Reduced-motion mode starts paused.
+- The display polls every two seconds. A lost connection dims the numbers
+  and shows **Reconnecting**. Use a viewer session on a shared screen.
+  The display omits addresses, raw logs, PETSCII screens and message content.
+  Anyone with keyboard access can still navigate to the console and use
+  the signed-in account's permissions.
+
+![Dashboard with active lines, live traffic and calls](docs/img/web-wall.png)
+
 ### Monitor and caller statistics
 
 Press **5** and choose a line to see the last 12 state changes, the time

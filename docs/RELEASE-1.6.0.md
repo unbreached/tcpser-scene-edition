@@ -9,6 +9,28 @@ Use `./tcpser demo -H 8181` to choose another port. Ctrl-C stops the demo.
 It ignores service configuration, opens no caller or ip232 sockets, runs no
 hooks and exposes no live API.
 
+### Leave a dashboard on screen
+
+Press **6** or open [the dashboard](http://127.0.0.1:8080/dashboard).
+The demo simulates traffic and a second line answering and disconnecting.
+In live use the display follows the existing console sign-in policy.
+Choose a viewer session on shared machines. Session expiry still applies.
+
+**F** enters full screen or fills the browser window. The display requests
+a screen wake lock where available. Move the mouse or press a key to show
+the controls again. **←** and **→** switch views. **Pause** freezes panel
+rotation while data continues to update. The interval selector offers 10,
+15, 30 and 60 seconds.
+
+The display uses `GET /api/dashboard`. It receives aggregates, recent
+call outcomes, fixed modem transitions and traffic counts by second. It
+excludes IP addresses, device paths, free-form log messages and screen or
+traffic content, including for operators.
+
+![Dashboard in the demo](img/web-wall.png)
+
+### Inspect one line
+
 ![Demo line monitor](img/web-monitor.png)
 
 ## Upgrade from 1.5.0

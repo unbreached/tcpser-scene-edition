@@ -495,5 +495,7 @@
             F3 summarizes the latest 256 completed inbound sessions.
   BUILD     Package Linux x86-64, Linux ARM64 and macOS Intel/Apple silicon.
             Matching version tags publish after the full test matrix passes.
-  TEST      31 integration tests plus browser and install checks.
+  DISPLAY   Press 6 for /dashboard with live traffic, call totals, rotating
+            panels and full-screen controls. Excludes IPs and message content.
+  TEST      32 integration tests plus browser and install checks.
             See docs/RELEASE-1.6.0.md for upgrade and privacy details.

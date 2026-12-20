@@ -156,7 +156,7 @@ static void gate_json(jbuf_t *b, const modem_config *cfg) {
             cfg ? cfg->gate_timeout : 0, cfg ? cfg->gate_max_fails : 0);
 }
 
-static void build_status_json(jbuf_t *b, int role) {
+static void build_status_json(jbuf_t *b, int role, int display) {
   int payload = role == OPERATOR && g_web_traffic;
   extern dashboard_state_t g_dash;
   char ts[40];
@@ -169,10 +169,10 @@ static void build_status_json(jbuf_t *b, int role) {
   dashboard_lock();
   iso_time(now, ts, sizeof(ts));
   jb_raw(b, "{\"version\":\"" VERSION "\",\"name\":"); jb_qstr(b, g_web_name);
-  jb_printf(b, ",\"access\":\"%s\"", role == OPERATOR ? "operator" : "viewer");
+  if(!display) jb_printf(b, ",\"access\":\"%s\"", role == OPERATOR ? "operator" : "viewer");
   jb_printf(b, ",\"now\":\"%s\",\"uptime_s\":%ld,\"listen_port\":%d,", ts, (long)(now - g_dash.start_time), g_dash.port);
 
-  jb_printf(b, "\"screen_enabled\":%s,", role == OPERATOR && g_screen ? "true" : "false");
+  if(!display) jb_printf(b, "\"screen_enabled\":%s,", role == OPERATOR && g_screen ? "true" : "false");
   /* lines */
   jb_raw(b, "\"lines\":[");
   int first = 1;
@@ -181,7 +181,7 @@ static void build_status_json(jbuf_t *b, int role) {
     if(!l->inited) continue;
     if(!first) jb_raw(b, ",");
     first = 0;
-    jb_printf(b, "{\"id\":%d,\"device\":", i); jb_qstr(b, l->device);
+    jb_printf(b, "{\"id\":%d", i);
     const modem_config *cfg = l->cfg;
     jb_printf(b, ",\"receive_only\":%s,\"setup_ms\":", cfg->receive_only ? "true" : "false");
     if(l->setup_ms >= 0) jb_printf(b, "%lld", l->setup_ms); else jb_raw(b, "null");
@@ -198,18 +198,21 @@ static void build_status_json(jbuf_t *b, int role) {
     int ready = dashboard_line_ready(l);
     int ip232 = cfg->dce_data.is_ip232;
     const char *link = ready ? "attached" : ip232 ? "waiting" : "reconnecting";
-    jb_printf(b, ",\"speed\":%d,\"state\":\"%s\",\"link\":\"%s\",\"peer\":",
+    jb_printf(b, ",\"speed\":%d,\"state\":\"%s\",\"link\":\"%s\"",
               l->speed, dashboard_phase_name(l->phase), link);
-    jb_qstr(b, dashboard_line_has_call(l) ? l->peer_ip : NULL);
     jb_raw(b, ",\"reason\":"); jb_qstr(b, l->reason);
     jb_raw(b, ",\"direction\":"); jb_qstr(b, l->phase == DASH_IDLE ? NULL : l->outbound ? "outbound" : "inbound");
-    jb_raw(b, ",\"ip232\":"); jb_qstr(b, ip232 ? cfg->dce_data.tty : NULL);
+    if(!display) {
+      jb_raw(b, ",\"device\":"); jb_qstr(b, l->device);
+      jb_raw(b, ",\"peer\":"); jb_qstr(b, dashboard_line_has_call(l) ? l->peer_ip : NULL);
+      jb_raw(b, ",\"ip232\":"); jb_qstr(b, ip232 ? cfg->dce_data.tty : NULL);
+    }
     jb_raw(b, ",\"gate\":"); gate_json(b, cfg);
     jb_raw(b, ",\"ports\":[");
     for(int p = 0; p < cfg->listen_count; p++) jb_printf(b, "%s%d", p ? "," : "", cfg->listen_ports[p]);
     jb_raw(b, "],\"caller_port\":");
     if(l->caller_port) jb_printf(b, "%d", l->caller_port); else jb_raw(b, "null");
-    if(dashboard_line_has_call(l))
+    if(!display && dashboard_line_has_call(l))
       jb_printf(b, ",\"call_id\":\"%ld-%u\"", (long)l->call_start, l->call_gen);
     if(l->connected) {
       iso_time(l->session_start, ts, sizeof(ts));
@@ -239,10 +242,43 @@ static void build_status_json(jbuf_t *b, int role) {
     int idx = (g_dash.history_head - 1 - i + DASH_HISTORY_LINES) % DASH_HISTORY_LINES;
     dash_history_entry_t *h = &g_dash.history[idx];
     iso_time(h->connect_time, ts, sizeof(ts));
-    jb_printf(b, "%s{\"time\":\"%s\",\"ip\":", i ? "," : "", ts); jb_qstr(b, h->ip);
+    jb_printf(b, "%s{\"time\":\"%s\"", i ? "," : "", ts);
+    if(!display) { jb_raw(b, ",\"ip\":"); jb_qstr(b, h->ip); }
     jb_printf(b, ",\"result\":\"%s\",\"duration\":%d,\"bytes_in\":%d,\"bytes_out\":%d}", result_name(h->result), h->duration, h->bytes_in, h->bytes_out);
   }
   jb_raw(b, "],");
+
+  /* activity series: oldest -> newest, ending at the current bucket */
+  {
+    long hp = (long)(now / 3600), mp = (long)(now / 60);
+    jb_raw(b, "\"series\":{\"hour_calls\":[");
+    for(int i = 23; i >= 0; i--) { long p = hp - i; int h = (int)(p % 24); jb_printf(b, "%s%u", i == 23 ? "" : ",", g_dash.hour_stamp[h] == p ? g_dash.hour_calls[h] : 0u); }
+    jb_raw(b, "],\"hour_fail\":[");
+    for(int i = 23; i >= 0; i--) { long p = hp - i; int h = (int)(p % 24); jb_printf(b, "%s%u", i == 23 ? "" : ",", g_dash.hour_stamp[h] == p ? g_dash.hour_fail[h] : 0u); }
+    jb_raw(b, "],\"min_in\":[");
+    for(int i = 59; i >= 0; i--) { long p = mp - i; int m = (int)(p % 60); jb_printf(b, "%s%lu", i == 59 ? "" : ",", g_dash.min_stamp[m] == p ? g_dash.min_in[m] : 0ul); }
+    jb_raw(b, "],\"min_out\":[");
+    for(int i = 59; i >= 0; i--) { long p = mp - i; int m = (int)(p % 60); jb_printf(b, "%s%lu", i == 59 ? "" : ",", g_dash.min_stamp[m] == p ? g_dash.min_out[m] : 0ul); }
+    jb_printf(b, "],\"hour_now\":%d,\"min_now\":%d},", (int)(hp % 24), (int)(mp % 60));
+  }
+
+  /* The wall display receives aggregates and fixed modem transitions.
+   * Keep arbitrary log text, addresses and payloads out of this response,
+   * even when this browser has an operator session. */
+  if(display) {
+    jb_printf(b, "\"blocked_count\":%d,\"allowed_count\":%d,", nblocks, nallow);
+    jb_raw(b, "\"seconds\":[");
+    for(int i = 59; i >= 0; i--) {
+      time_t t = now - i;
+      int s = (int)(t % 60);
+      int valid = g_dash.sec_stamp[s] == t;
+      jb_printf(b, "%s[%lu,%lu]", i == 59 ? "" : ",",
+                valid ? g_dash.sec_in[s] : 0ul, valid ? g_dash.sec_out[s] : 0ul);
+    }
+    jb_raw(b, "]}");
+    dashboard_unlock();
+    return;
+  }
 
   /* traffic, oldest first so the client appends naturally */
   jb_printf(b, "\"traffic_content\":%s,\"traffic\":[", payload ? "true" : "false");
@@ -271,20 +307,6 @@ static void build_status_json(jbuf_t *b, int role) {
   jb_raw(b, "\"allowlist\":[");
   for(int i = 0; i < nallow; i++) { if(i) jb_raw(b, ","); jb_qstr(b, allow[i]); }
   jb_raw(b, "],");
-
-  /* activity series: oldest -> newest, ending at the current bucket */
-  {
-    long hp = (long)(now / 3600), mp = (long)(now / 60);
-    jb_raw(b, "\"series\":{\"hour_calls\":[");
-    for(int i = 23; i >= 0; i--) { long p = hp - i; int h = (int)(p % 24); jb_printf(b, "%s%u", i == 23 ? "" : ",", g_dash.hour_stamp[h] == p ? g_dash.hour_calls[h] : 0u); }
-    jb_raw(b, "],\"hour_fail\":[");
-    for(int i = 23; i >= 0; i--) { long p = hp - i; int h = (int)(p % 24); jb_printf(b, "%s%u", i == 23 ? "" : ",", g_dash.hour_stamp[h] == p ? g_dash.hour_fail[h] : 0u); }
-    jb_raw(b, "],\"min_in\":[");
-    for(int i = 59; i >= 0; i--) { long p = mp - i; int m = (int)(p % 60); jb_printf(b, "%s%lu", i == 59 ? "" : ",", g_dash.min_stamp[m] == p ? g_dash.min_in[m] : 0ul); }
-    jb_raw(b, "],\"min_out\":[");
-    for(int i = 59; i >= 0; i--) { long p = mp - i; int m = (int)(p % 60); jb_printf(b, "%s%lu", i == 59 ? "" : ",", g_dash.min_stamp[m] == p ? g_dash.min_out[m] : 0ul); }
-    jb_printf(b, "],\"hour_now\":%d,\"min_now\":%d},", (int)(hp % 24), (int)(mp % 60));
-  }
 
   /* events, newest first */
   jb_raw(b, "\"events\":[");
@@ -533,6 +555,7 @@ static int same_origin_post(const char *req) {
 
 static const web_asset_t *find_asset(const char *path) {
   if(strcmp(path, "/") == 0) path = "/index.html";
+  if(!strcmp(path, "/dashboard") || !strcmp(path, "/dashboard/")) path = "/dashboard.html";
   for(int i = 0; i < web_assets_count; i++)
     if(strcmp(web_assets[i].path, path) == 0) return &web_assets[i];
   return NULL;
@@ -654,7 +677,7 @@ static void handle_request(int fd) {
       snprintf(extra, sizeof(extra), "ETag: %s\r\n", etag);
       send_response(fd, 304, a->ctype, extra, "", 0); close(fd); return;
     }
-    snprintf(extra, sizeof(extra), "ETag: %s\r\nCache-Control: %s\r\n", etag, strcmp(path, "/") == 0 || strcmp(path, "/index.html") == 0 ? "no-cache" : "max-age=3600");
+    snprintf(extra, sizeof(extra), "ETag: %s\r\nCache-Control: %s\r\n", etag, strstr(a->ctype, "text/html") ? "no-cache" : "max-age=3600");
     send_response(fd, 200, a->ctype, extra, (const char *)a->data, (size_t)a->len);
     close(fd); return;
   }
@@ -671,8 +694,9 @@ static void handle_request(int fd) {
   if(is_get && !strncmp(path, "/api/screen/", 12)) {
     send_screen(fd, path, role); close(fd); return;
   }
-  if(is_get && strcmp(path, "/api/status") == 0) {
-    jbuf_t b; jb_init(&b); build_status_json(&b, role); send_json(fd, 200, &b); jb_free(&b); close(fd); return;
+  int display = !strcmp(path, "/api/dashboard");
+  if(is_get && (display || !strcmp(path, "/api/status"))) {
+    jbuf_t b; jb_init(&b); build_status_json(&b, role, display); send_json(fd, 200, &b); jb_free(&b); close(fd); return;
   }
   if(is_get && strcmp(path, "/metrics") == 0) {
     jbuf_t b; jb_init(&b); build_metrics(&b);
@@ -689,7 +713,7 @@ static void handle_request(int fd) {
     if(write_all_fd(fd, hdr, strlen(hdr)) == 0) {
       for(int t = 0; t < SSE_MAX_S && g_web_running; t += SSE_PERIOD_S) {
         if(use_cookie && session_role(session, 0) != role) break;
-        jbuf_t b; jb_init(&b); jb_raw(&b, "event: status\ndata: "); build_status_json(&b, role); jb_raw(&b, "\n\n");
+        jbuf_t b; jb_init(&b); jb_raw(&b, "event: status\ndata: "); build_status_json(&b, role, 0); jb_raw(&b, "\n\n");
         int rc = b.err ? -1 : write_all_fd(fd, b.s, b.len);
         jb_free(&b);
         if(rc < 0) break;

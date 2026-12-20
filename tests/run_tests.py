@@ -1434,6 +1434,47 @@ def t_screen():
         srv.stop()
 
 
+@test("wall dashboard: protected, fresh traffic totals without IPs, logs or previews")
+def t_wall_dashboard():
+    port = free_port()
+    env = {"TCPSER_DASH_TOKEN": "owner-test", "TCPSER_DASH_VIEW_TOKEN": "viewer-test"}
+    srv = Server("-H", str(port), "--web-traffic", "--web-screen", "-i", "S0=1", env=env)
+    owner = {"X-Tcpser-Token": env["TCPSER_DASH_TOKEN"], "X-Requested-With": "tcpser"}
+    viewer = {"X-Tcpser-Token": env["TCPSER_DASH_VIEW_TOKEN"]}
+    def board(headers):
+        code, h, raw = web(port, "/api/dashboard", headers=headers)
+        assert code == 200 and h["Cache-Control"] == "no-store"
+        assert b"127.0.0.1" not in raw and b"192.0.2.3" not in raw and b"PRIVATE" not in raw
+        d = json.loads(raw)
+        assert not {"allowlist", "blocklist", "traffic", "events", "screen", "screen_enabled"} & d.keys()
+        assert not {"ip232", "device", "peer", "call_id"} & d["lines"][0].keys()
+        assert all("ip" not in h for h in d["history"])
+        assert len(d["seconds"]) == 60 and all(len(pair) == 2 for pair in d["seconds"])
+        return d
+    try:
+        for path in ("/dashboard", "/dashboard/", "/dashboard.html"):
+            code, h, body = web(port, path)
+            assert code == 200 and b"dashboard.js" in body and h["Cache-Control"] == "no-cache"
+        assert web(port, "/api/dashboard")[0] == 401
+        assert web(port, "/api/allow/192.0.2.3", "POST", owner)[0] == 200
+        assert board(viewer)["allowed_count"] == 1
+        with srv.vice() as v:
+            with srv.caller() as caller:
+                assert b"CONNECT" in rd(v, 3, until=b"CONNECT")
+                for sender, receiver in ((caller, v), (v, caller)):
+                    sender.sendall(b"PRIVATE")
+                    assert b"PRIVATE" in rd(receiver, until=b"PRIVATE")
+                for credentials in (viewer, owner):
+                    d = board(credentials)
+                    assert d["lines"][0]["state"] == "connected"
+                    assert all(sum(p[i] for p in d["seconds"]) >= 7 for i in (0, 1))
+            assert b"NO CARRIER" in rd(v, 3, until=b"NO CARRIER")
+            assert board(owner)["history"][0]["result"] == "CONNECTED"
+            assert board(viewer)["analytics"]["calls"] == 1
+    finally:
+        srv.stop()
+
+
 @test("1.6 demo: isolated console, no config, service data or actions")
 def t_demo():
     port = free_port()
@@ -1447,6 +1488,7 @@ def t_demo():
             assert wait_port(port)
             assert web(port, "/")[0] == 200
             assert b"Frozen Floppy" in web(port, "/demo.js")[2]
+            assert web(port, "/dashboard")[0] == 200 and web(port, "/api/dashboard")[0] == 404
             assert web(port, "/api/status")[0] == web(port, "/metrics")[0] == 404
             assert web(port, "/api/login", "POST")[0] == 404
         finally:

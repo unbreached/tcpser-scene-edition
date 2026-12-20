@@ -28,6 +28,15 @@ async function test(page, url, modem) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.stack || e.message));
   page.setDefaultTimeout(6000);
+  await page.goto(url + "dashboard");
+  await page.fill("#token", "View.1234");
+  await page.keyboard.press("Enter");
+  await page.locator("#link.live").waitFor();
+  await page.locator("#lines .line").waitFor();
+  assert.equal(await page.locator("body").innerText().then(s => s.includes(host)), false);
+  assert.equal(await page.locator("#dashboard .act").count(), 0);
+  await page.context().clearCookies();
+  await page.locator("#login").waitFor();
   await page.goto(url);
   await page.fill("#token", "incorrect");
   await page.click("#login button");
@@ -44,6 +53,13 @@ async function test(page, url, modem) {
   await page.locator('#screen[aria-label="TEST BBS"]').waitFor();
   await page.keyboard.press("1");
   assert.equal(await page.locator("#screen").getAttribute("aria-label"), "BBS screen");
+  await page.keyboard.press("6");
+  await page.locator("#link.live").waitFor();
+  assert.equal(page.url(), url + "dashboard");
+  assert.match(await page.locator("#lines").innerText(), /ONLINE/i);
+  assert.doesNotMatch(await page.locator("body").innerText(), /TEST BBS|127\.0\.0\.1/);
+  await page.getByRole("link", {name:"Console"}).click();
+  await hangup.waitFor();
 
   for (const width of [1250, 1024, 964, 900, 768, 600, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
@@ -132,11 +148,50 @@ async function main() {
       assert.equal(await sample.locator("#screen").isVisible(), false);
       await sample.keyboard.press("4");
       assert.equal(await sample.locator("#allow-form").isVisible(), false);
+      await sample.clock.install();
+      await sample.locator(".dashboard-link").click();
+      await sample.locator("#lines .line").first().waitFor();
+      const panel = () => sample.locator("nav [aria-pressed=true]").textContent();
+      assert.equal(await panel(), "Calls");
+      await sample.selectOption("#interval", "10");
+      await sample.clock.fastForward(11000);
+      assert.equal(await panel(), "Callers");
+      await sample.click("#rotation");
+      assert.equal(await sample.locator("time[data-duration]").count(), 2);
+      const duration = await sample.locator("time[data-duration]").first().textContent();
+      await sample.clock.fastForward(11000);
+      assert.equal(await panel(), "Callers");
+      assert.notEqual(await sample.locator("time[data-duration]").first().textContent(), duration);
+      await sample.keyboard.press("ArrowRight");
+      assert.equal(await panel(), "Security");
+      await sample.keyboard.press("ArrowRight");
+      assert.equal(await panel(), "Events");
+      for (const [width, height] of [[320,640],[390,844],[800,600],[1366,768],[1920,1080]]) {
+        await sample.setViewportSize({width,height});
+        for (const tab of await sample.locator("nav button").all()) {
+          await tab.click();
+          const fits = await sample.evaluate(() => {
+            const doc = document.documentElement;
+            return doc.scrollWidth <= innerWidth && (innerWidth < 800 || doc.scrollHeight <= innerHeight)
+              && [...document.querySelectorAll(".panel, .record, .line, .legend, footer")].every(e =>
+                e.scrollWidth <= e.clientWidth+1 && e.scrollHeight <= e.clientHeight+1);
+          });
+          assert(fits, "Dashboard overflow at " + width + "px on " + await panel());
+        }
+      }
+      // Headless Chrome can decline native full screen. Both paths should
+      // present the dashboard, hide idle controls and allow a keyboard exit.
+      await sample.keyboard.press("f");
+      await sample.waitForSelector("body.presenting", {timeout:3000});
+      await sample.clock.fastForward(4000);
+      assert.equal(await sample.locator("body.quiet").count(), 1);
+      await sample.keyboard.press("f");
+      await sample.waitForSelector("body.presenting", {state:"detached",timeout:3000});
       assert.deepEqual(requests, []);
     } finally {
       if (demo.exitCode === null) { demo.kill(); await once(demo, "exit"); }
     }
-    console.log("Console sign-in, layout, actions and sign-out passed.");
+    console.log("Console and dashboard sign-in, layout, rotation, actions and sign-out passed.");
   } finally {
     peers.forEach((s) => s.destroy());
     if (server && server.exitCode === null && server.pid) {

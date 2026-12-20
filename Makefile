@@ -6,7 +6,8 @@ OBJS = $(SRC)/bridge.o $(SRC)/debug.o $(SRC)/getcmd.o $(SRC)/ip.o $(SRC)/init.o 
 # Web dashboard static files live in src/web/ and are embedded into the binary
 # at build time (POSIX sh + od, no extra tools). Edit the files there, not the
 # generated web_assets.c.
-WEB_FILES = $(SRC)/web/index.html $(SRC)/web/app.js $(SRC)/web/demo.js $(SRC)/web/monitor.js $(SRC)/web/style.css
+WEB_FILES = $(SRC)/web/index.html $(SRC)/web/app.js $(SRC)/web/demo.js $(SRC)/web/monitor.js $(SRC)/web/style.css \
+            $(SRC)/web/dashboard.html $(SRC)/web/dashboard.css $(SRC)/web/dashboard.js $(SRC)/web/login.js
 $(SRC)/web_assets.c: $(WEB_FILES) tools/embed.sh
 	sh tools/embed.sh $@ $(WEB_FILES)
 # cc is gcc on Linux and clang on macOS/BSD; override with make CC=...

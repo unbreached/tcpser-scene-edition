@@ -316,18 +316,6 @@
     $("sign-host").textContent = location.host;
     $("token").focus();
   }
-  $("login").onsubmit = async (e) => {
-    e.preventDefault();
-    const token = $("token"), note = $("login-note"), button = $("login").querySelector("button");
-    button.disabled = true;
-    note.textContent = "Signing in…";
-    try {
-      const r = await post("/api/login", { "X-Tcpser-Token": token.value });
-      if (r.ok) { location.replace("/"); return; }
-      note.textContent = r.status === 401 ? "Token not accepted. Try again." : "Sign-in failed (HTTP " + r.status + ").";
-    } catch (e) { note.textContent = "Sign-in failed. Check the connection and try again."; }
-    finally { token.value = ""; button.disabled = false; token.focus(); }
-  };
   async function exitConsole() {
     try {
       const r = await post("/api/logout");
@@ -383,7 +371,7 @@
     render(data);
     setLink(data.demo ? "SAMPLE" : "SNAPSHOT", "warn");
     for (const key of ["F10", "F12"]) $("fkeys").querySelector('[data-f="' + key + '"]').disabled = true;
-    msg(data.demo ? "DEMO  ·  SAMPLE CALLS ONLY  ·  PRESS 5 FOR THE PETSCII MONITOR" : "STATIC SNAPSHOT. ACTIONS ARE INERT. USE 1-5 TO SWITCH SCREENS.");
+    msg(data.demo ? "DEMO  ·  SAMPLE CALLS ONLY  ·  5 PETSCII MONITOR  ·  6 DASHBOARD" : "STATIC SNAPSHOT. ACTIONS ARE INERT. USE 1-5 TO SWITCH SCREENS.");
   }
   else refresh();
   async function act(path, okText, headers) {
@@ -424,6 +412,7 @@
     if (stopped || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
     if (e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
     if (pendingAsk !== null) { if (e.key === "y" || e.key === "Y") { e.preventDefault(); answer(true); } else if (e.key === "n" || e.key === "N" || e.key === "Escape") { e.preventDefault(); answer(false); } return; }
+    if (e.key === "6") { e.preventDefault(); location.assign("/dashboard"); return; }
     if (PAGE_KEYS[e.key] || /^F(5|7|8|9|10|12)$/.test(e.key)) { e.preventDefault(); fkey(e.key); }
   });
   document.querySelectorAll(".opt[data-mode]").forEach((b) => b.onclick = () => { mode = b.dataset.mode; document.querySelectorAll(".opt[data-mode]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); if (lastData) renderTraffic(lastData); });
