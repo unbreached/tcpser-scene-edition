@@ -2,7 +2,7 @@
 #define TOSTRING(x) STRINGIFY(x)
 
 #define VER_MAJOR         1
-#define VER_MINOR         5
+#define VER_MINOR         6
 #define VER_PATCH         0
 
 #define VERSION           TOSTRING(VER_MAJOR) "." TOSTRING(VER_MINOR) "." TOSTRING(VER_PATCH)

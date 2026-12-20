@@ -485,3 +485,15 @@
             file writes on the accept thread, even with zero hold time.
   TEST      28 integration tests, optional Chrome test and staged install test.
             Upgrade details in docs/RELEASE-1.5.0.md.
+
+1.6.0
+  DEMO      tcpser demo [-H PORT] serves a read-only sample console on loopback.
+  MODEM     --receive-only disables ATD and redial per line, including after
+            a modem reset. --allow-dial restores dialing for subsequent lines.
+  CONSOLE   Monitor (5) shows per-line transitions, setup time, disconnect
+            reasons and optional operator-only 40x25 PETSCII output.
+            F3 summarizes the latest 256 completed inbound sessions.
+  BUILD     Package Linux x86-64, Linux ARM64 and macOS Intel/Apple silicon.
+            Matching version tags publish after the full test matrix passes.
+  TEST      31 integration tests plus browser and install checks.
+            See docs/RELEASE-1.6.0.md for upgrade and privacy details.

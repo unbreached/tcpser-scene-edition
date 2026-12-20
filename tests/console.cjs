@@ -24,9 +24,9 @@ async function ports(count) {
   } finally { sockets.forEach((s) => s.close()); }
 }
 
-async function test(page, url) {
+async function test(page, url, modem) {
   const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("pageerror", (e) => errors.push(e.stack || e.message));
   page.setDefaultTimeout(6000);
   await page.goto(url);
   await page.fill("#token", "incorrect");
@@ -38,10 +38,16 @@ async function test(page, url) {
   assert.equal(page.url(), url);
   const hangup = page.getByRole("button", { name: "Hang up line 0" });
   await hangup.waitFor();
+  await page.getByText("ONLINE", {exact:true}).first().waitFor();
+  modem.write(Buffer.from("\x93\x1eTEST BBS", "latin1"));
+  await page.keyboard.press("5");
+  await page.locator('#screen[aria-label="TEST BBS"]').waitFor();
+  await page.keyboard.press("1");
+  assert.equal(await page.locator("#screen").getAttribute("aria-label"), "BBS screen");
 
   for (const width of [1250, 1024, 964, 900, 768, 600, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
-    for (const id of ["status", "callers", "traffic", "security"]) {
+    for (const id of ["status", "callers", "traffic", "security", "monitor"]) {
       await page.click('#tabs button[data-page="' + id + '"]');
       const overflow = await page.evaluate(() =>
         [document.documentElement, ...document.querySelectorAll(".chart, .cols, .scr, .rec, .tabs")]
@@ -58,6 +64,9 @@ async function test(page, url) {
   await page.keyboard.press("F8");
   await page.keyboard.press("y");
   await page.getByText("IDLE", { exact: true }).waitFor();
+  await page.keyboard.press("5");
+  await page.locator("#timeline").getByText("OPERATOR HANGUP", {exact:true}).waitFor();
+  assert.equal(await page.locator("#screen").isVisible(), false);
   await page.keyboard.press("4");
   await page.fill("#allow-ip", "192.0.2.7");
   await page.click("#allow-form button");
@@ -72,6 +81,8 @@ async function test(page, url) {
   await page.fill("#token", "View.1234");
   await page.keyboard.press("Enter");
   await page.getByText("READ ONLY", { exact: true }).waitFor();
+  await page.keyboard.press("5");
+  await page.getByText("Screen preview is available to operators only.").waitFor();
   await page.keyboard.press("4");
   assert.equal(await page.locator("#allow-form").isVisible(), false);
   assert.equal(await page.locator("#allowlist button").count(), 0);
@@ -89,7 +100,7 @@ async function main() {
     const stats = path.join(dir, "stats");
     fs.writeFileSync(stats, "history=192.0.2.120,1730803900,1730807900,4000,3,356,280\n");
     server = spawn(path.resolve("./tcpser"),
-      ["-v", modem, "-p", caller, "-H", web, "--listen-bind", host, "-i", "S0=1", "-Y", stats],
+      ["-v", modem, "-p", caller, "-H", web, "--web-screen", "--listen-bind", host, "-i", "S0=1", "-Y", stats],
       { cwd: dir, env: { PATH: process.env.PATH, TCPSER_DASH_TOKEN: "Test.1234", TCPSER_DASH_VIEW_TOKEN: "View.1234" }, stdio: "inherit" });
     for (const port of [modem, caller]) {
       for (let i = 0; ; i++) {
@@ -105,7 +116,26 @@ async function main() {
         }
       }
     }
-    await test(await browser.newPage(), "http://" + host + ":" + web + "/");
+    await test(await browser.newPage(), "http://" + host + ":" + web + "/", peers[0]);
+    const [demoPort] = await ports(1);
+    const demo = spawn(path.resolve("./tcpser"), ["demo", "-H", demoPort], {cwd:dir});
+    try {
+      await once(demo.stderr, "data");
+      const sample = await browser.newPage({ viewport:{ width:390, height:844 } });
+      const requests = [];
+      sample.on("request", r => { if (r.url().includes("/api/")) requests.push(r.url()); });
+      await sample.goto("http://" + host + ":" + demoPort + "/");
+      await sample.getByText("DEMO", {exact:true}).waitFor();
+      await sample.keyboard.press("5");
+      await sample.locator("#screen").waitFor();
+      await sample.selectOption("#channel", "1");
+      assert.equal(await sample.locator("#screen").isVisible(), false);
+      await sample.keyboard.press("4");
+      assert.equal(await sample.locator("#allow-form").isVisible(), false);
+      assert.deepEqual(requests, []);
+    } finally {
+      if (demo.exitCode === null) { demo.kill(); await once(demo, "exit"); }
+    }
     console.log("Console sign-in, layout, actions and sign-out passed.");
   } finally {
     peers.forEach((s) => s.destroy());

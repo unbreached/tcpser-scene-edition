@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>tcpser console</title>
-<link rel="stylesheet" href="/style.css?v=150">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css?v=160">
 </head>
 <body>
 <div class="crt" id="crt">
@@ -26,12 +27,13 @@
   <span class="ttl" id="bbs-name">TCPSER CONSOLE</span>
   <span class="clk num" id="clock">--/--/-- --:--:--</span>
 </header>
-<!-- screens, selected with function keys (or 1-4) like a terminal menu -->
+<!-- screens, selected with function keys (or 1-5) like a terminal menu -->
 <nav class="tabs" id="tabs" aria-label="Screens">
   <button type="button" data-page="status" data-key="F2"><b>F2</b>=Status</button>
   <button type="button" data-page="callers" data-key="F3"><b>F3</b>=Callers</button>
   <button type="button" data-page="traffic" data-key="F4"><b>F4</b>=Traffic</button>
   <button type="button" data-page="security" data-key="F6"><b>F6</b>=Security</button>
+  <button type="button" data-page="monitor" data-key="5"><b>5</b>=Monitor</button>
   <span class="link dim">LINK <span id="live-text">connecting</span></span>
 </nav>
 <div class="rule" aria-hidden="true"></div>
@@ -92,6 +94,18 @@
 
 <!-- ===================== F3 CALLERS ===================== -->
 <div class="page" data-page="callers" hidden>
+<section class="scr" aria-labelledby="t-sessions" id="sessions" data-c="yel">
+  <h2 class="scrt" id="t-sessions"><span class="hi">INBOUND SESSIONS</span></h2>
+  <div class="visits">
+    <dl id="visit-summary"></dl>
+    <div>
+      <div class="dim" id="peak"></div>
+      <pre class="bars calls" id="by-hour" aria-label="Session starts by server hour"></pre>
+      <pre class="axis">00    06    12    18  23</pre>
+    </div>
+  </div>
+  <div class="dim" id="visit-note"></div>
+</section>
 <section class="scr tall" aria-labelledby="t-call" data-c="tur">
   <h2 class="scrt" id="t-call"><span class="hi">RECENT CALLERS</span> <span class="dim">NEWEST FIRST</span></h2>
   <div class="cols"><div class="rec hdr caller" aria-hidden="true">
@@ -159,6 +173,32 @@
 </div>
 </div>
 
+<!-- ===================== 5 MONITOR ===================== -->
+<div class="page" data-page="monitor" hidden>
+  <div class="tune">
+    <label for="channel">LINE</label>
+    <select id="channel"></select>
+    <span id="signal"></span>
+    <span class="dim" id="monitor-policy"></span>
+  </div>
+  <div class="monitor-grid">
+    <section class="scr" aria-labelledby="t-screen" data-c="tur">
+      <h2 class="scrt" id="t-screen"><span class="hi">BBS OUTPUT</span><span class="dim">PETSCII 40 × 25</span></h2>
+      <div id="screen-holder">
+        <canvas id="screen" width="640" height="400" role="img" aria-label="BBS screen" hidden></canvas>
+        <p id="screen-state" role="status"></p>
+      </div>
+      <div class="legend" id="screen-caption"></div>
+    </section>
+    <section class="scr" aria-labelledby="t-timeline" data-c="yel">
+      <h2 class="scrt" id="t-timeline"><span class="hi">CONNECTION TIMELINE</span></h2>
+      <div class="timing"><span id="latency"></span><span id="elapsed"></span></div>
+      <ol class="timeline" id="timeline"></ol>
+      <div class="dim" id="timeline-note"></div>
+    </section>
+  </div>
+</div>
+
 <dialog id="confirm" aria-labelledby="question">
   <p id="question"></p>
   <div class="actions">
@@ -181,6 +221,8 @@
 </footer>
 </main>
 </div>
-<script src="/app.js?v=150"></script>
+<script src="/demo.js?v=160"></script>
+<script src="/monitor.js?v=160"></script>
+<script src="/app.js?v=160"></script>
 </body>
 </html>

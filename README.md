@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: GPL-2.0" src="https://img.shields.io/badge/license-GPL--2.0-blue"></a>
-  <img alt="Version 1.5.0" src="https://img.shields.io/badge/version-1.5.0-ff2bd6">
+  <img alt="Version 1.6.0" src="https://img.shields.io/badge/version-1.6.0-ff2bd6">
   <img alt="Language: C" src="https://img.shields.io/badge/language-C-29f6ff">
   <img alt="Platforms" src="https://img.shields.io/badge/runs%20on-Linux%20%7C%20Raspberry%20Pi%20%7C%20macOS%20%7C%20BSD-26ff8f">
   <img alt="Hardware" src="https://img.shields.io/badge/C64-SwiftLink%20%7C%20Turbo232%20%7C%20GLINK232%20%7C%20userport-ffb020">
@@ -88,8 +88,11 @@ sequenceDiagram
 
 ## Quick start
 
-**New in [1.5.0](docs/RELEASE-1.5.0.md)** · Automatic preflight, per-line
-call states, `tcpser doctor` and read-only console access.
+**New in [1.6.0](docs/RELEASE-1.6.0.md)** · Explore the console with
+`./tcpser demo` and open [127.0.0.1:8080](http://127.0.0.1:8080/).
+Press **5** for the PETSCII monitor and connection timeline, or **F3**
+for caller statistics. The demo uses sample calls and opens only a local
+web port. Stop it with Ctrl-C.
 
 After `make`, run `./tcpser` to check the default config and exit. It uses
 `TCPSER_CONFIG` if set, otherwise the first available `./tcpser.conf`,
@@ -98,7 +101,7 @@ config it shows help. To start the modem, run `./tcpser --config FILE`
 or give explicit modem options. Both paths validate before opening logs
 or sockets.
 
-**Trying it without hardware?** Run `make`, then
+**Testing a real modem session without hardware?** Run `make`, then
 `./tcpser -v 25232 -p 6400 --listen-bind 127.0.0.1 -x -H 8080`.
 Open [the local console](http://127.0.0.1:8080/) and follow the
 [three-terminal walkthrough](docs/getting-started.md#2-try-it-without-hardware).
@@ -214,9 +217,9 @@ fixed-column line list (carrier, caller, duration, bytes, DCD/DTR), activity
 charts drawn in block characters (calls and gate failures per hour for 24 h,
 bytes in and out per minute for 60 min), totals, recent callers, a live
 traffic feed with PETSCII / ASCII / hex views, the blocklist and system
-events, updated every 2 s over Server-Sent Events. Four screens, like a
-terminal menu: F2 Status, F3 Callers, F4 Traffic, F6 Security (keys 1–4 work
-too). Function keys: F5 refresh, F7 palette (colour / green / amber / white), F8 hang
+events, updated every 2 s over Server-Sent Events. Use keys 1–5 for Status
+(F2), Callers (F3), Traffic (F4), Security (F6) and Monitor (5).
+F5 refreshes the screen. Other shortcuts include F7 palette (colour / green / amber / white), F8 hang
 up, F9 clear timed blocks, F12 sign out and revoke this session. Confirm
 with Y or N, or tap the buttons. The timer starts when the BBS answers. With multiple callers, F8 takes you to
 the line controls so you can choose whom to disconnect. Name it with `TCPSER_DASH_NAME="My BBS"`.
@@ -224,7 +227,8 @@ the line controls so you can choose whom to disconnect. Name it with `TCPSER_DAS
 | Endpoint | Returns |
 |----------|---------|
 | `/` | dashboard and sign-in form |
-| `/api/status` | JSON: lines, gate, stats, history, traffic, blocklist, events |
+| `/api/status` | Lines with timelines, gate, stats, analytics, history, traffic, blocklist and events |
+| `/api/screen/N` | Current 40×25 frame for line N when enabled, operator only |
 | `/api/events` | SSE `status` events every 2 s |
 | `/metrics` | Prometheus text (`tcpser_*`, `tcpser_line_connected`, `tcpser_line_state` and `tcpser_line_attached`) |
 | `POST /api/login`, `POST /api/logout` | create or revoke a browser session |
@@ -257,6 +261,25 @@ in `src/web/` and is embedded into the binary at build time.
 <p align="center">
   <img src="docs/img/terminal-graphs.png" alt="tcpser terminal dashboard, graphs page: throughput per second, traffic per minute, calls per hour, top sources" width="900">
 </p>
+### Monitor and caller statistics
+
+Press **5** and choose a line to see the last 12 state changes, the time
+spent in each state and the last disconnect reason. Setup time measures
+ring to answer for incoming calls and dial to connect for outgoing calls.
+
+Add `--web-screen` to a loopback web console with an operator token for a
+live approximation of the BBS display. The preview reads BBS output on
+answered incoming calls. **Echoed text and messages can be private.**
+The server clears the frame at hangup. Traffic previews have a separate
+switch. See [the screen controls and privacy notes](docs/RELEASE-1.6.0.md).
+
+F3 summarizes up to 256 completed incoming calls since startup. It counts
+unique and returning IPs, average and longest sessions, and starts by hour
+on the server. An address can represent multiple people.
+
+<p align="center">
+  <img src="docs/img/web-monitor.png" alt="Line monitor with PETSCII BBS output and call timeline" width="900">
+</p>
 <p align="center">
   <img src="docs/img/web-traffic.png" alt="web console, Traffic screen: live PETSCII traffic feed" width="900">
 </p>
@@ -272,6 +295,7 @@ Everything below runs **before** any byte reaches the serial port.
 
 | Mechanism | Flag / setting | Notes |
 |-----------|----------------|-------|
+| Receive only | `--receive-only` | Refuse ATD and redial on this and subsequent lines. Use `--allow-dial` to restore outbound dialing on a later line. |
 | BACKSPACE×2 gate | `-x` | accepts 0x08, 0x14 (PETSCII DEL) and 0x7F |
 | Password gate | `-k secret` or `-k env:VAR` | Compared case-insensitively with bit 7 stripped (so PETSCII and ASCII callers type the same thing; pick a long password, not a mixed-case one), constant-time compare, guesses capped and throttled per connection; `env:` keeps it out of `ps` |
 | Gate timeout / failures | `-W 20` · `-F 3` | after `-F` failures the IP is blocked permanently |
@@ -463,6 +487,8 @@ The tables below are generated from the binary (`make docs`).
 | Option | Config key | Description |
 |--------|------------|-------------|
 | `-p`, `--listen PORT[:MODEMS]` | `listen` | TCP listen port (default 6400, all modems). Repeatable; `-p 23:0,1 -p 64128:2` routes ports to specific lines. |
+| `--receive-only` | `receive-only` | Reject ATD and redial with ERROR on this line. Incompatible with outbound --direct. Inherited by subsequent lines. |
+| `--allow-dial` | `allow-dial` | Permit dialling again after --receive-only. Equivalent to receive-only = no. |
 | `--listen-bind ADDR` | `listen-bind` | IPv4 address for all caller ports (default `0.0.0.0`). Use `127.0.0.1` for local testing. Also `TCPSER_LISTEN_BIND`. |
 | `-n`, `--phonebook NUM=HOST:PORT` | `phonebook` | Phone book entry for `ATD<number>`, e.g. `-n 5551212=bbs.example.com:23`. Repeatable. |
 | `-D`, `--direct HOST:PORT` | `direct` | Direct connection to `HOST:PORT` (`:` alone = receiver mode). |
@@ -521,6 +547,8 @@ The tables below are generated from the binary (`make docs`).
 | `--web-token TOKEN` | `web-token` | Require a web console token (1–127 letters, digits, `-`, `_`, `.`). Prefer the environment variable because command-line tokens are visible in `ps`. Also `TCPSER_DASH_TOKEN`. |
 | `--web-view-token TOKEN` | `web-view-token` | Separate token for read-only access to console metadata and metrics. Requires a distinct operator token. Prefer the environment. Also `TCPSER_DASH_VIEW_TOKEN`. |
 | `--web-host NAME[,NAME]` | `web-host` | Host names the web console answers to when no token is set (comma separated). Without a token it otherwise accepts only an IP address or `localhost` in the `Host` header, which stops DNS-rebinding attacks from web pages. Also `TCPSER_DASH_HOST`. |
+| `--web-screen` | `web-screen` | Show BBS output for incoming calls in the operator console. Requires loopback and an operator token. Echoed data can be private. |
+| `--no-web-screen` | `no-web-screen` | Disable the screen preview. Equivalent to web-screen = no. |
 | `--web-traffic` | `web-traffic` | Include session content in the web traffic feed. Requires a token and a loopback web listener. BBS logins may be visible. Also `TCPSER_DASH_TRAFFIC`. |
 | `--no-web-traffic` | `no-web-traffic` | Disable web payload previews. In a config file, `web-traffic = no` does the same. |
 | `--name NAME` | `name` | BBS name shown in the web console header. Also `TCPSER_DASH_NAME`. |

@@ -287,6 +287,19 @@ from input traces. Once a session starts, BBS credentials and private messages
 can appear in a payload preview, terminal monitor or hex trace. Restrict access
 to the terminal and logs. Review existing log permissions after an upgrade.
 
+The independent `--web-screen` switch requires a loopback web listener
+and an operator token. The monitor draws BBS output after an inbound
+call is answered. It can show private messages and anything echoed by the
+BBS. Viewers cannot request frames. Frames are cleared on disconnect and
+excluded from the status stream and stats file. If you proxy the dashboard,
+restrict access to the proxy too.
+
+For inbound-only lines, add `receive-only = yes` inside the `[line]`
+section. This blocks ATD including phonebook dialing and redial, and rejects
+an outbound `--direct` at preflight. It persists across modem resets and
+carries forward to later lines until `receive-only = no`. Webhook delivery,
+configured scripts and other applications can still use the network.
+
 ## Operational Security
 
 ### Monitoring and Alerting

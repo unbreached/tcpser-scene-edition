@@ -48,6 +48,10 @@ const opt_desc OPTS[] = {
 
   { 'p', "listen", OPT_ARG, "PORT[:MODEMS]", G_NET, "TCP listen port [6400, all modems]",
     "TCP listen port (default 6400, all modems). Repeatable; `-p 23:0,1 -p 64128:2` routes ports to specific lines.", NULL, 0 },
+  { LO_RECEIVE_ONLY, "receive-only", OPT_FLAG, NULL, G_NET, "disable outbound calls on this line",
+    "Reject ATD and redial with ERROR on this line. Incompatible with outbound --direct. Inherited by subsequent lines.", NULL, 1 },
+  { LO_ALLOW_DIAL, "allow-dial", OPT_FLAG, NULL, G_NET, "restore outbound calling on this line",
+    "Permit dialling again after --receive-only. Equivalent to receive-only = no.", NULL, 1 },
   { LO_LISTEN_BIND, "listen-bind", OPT_ARG, "ADDR", G_NET, "caller bind address [0.0.0.0]",
     "IPv4 address for all caller ports (default `0.0.0.0`). Use `127.0.0.1` for local testing.", "TCPSER_LISTEN_BIND", 0 },
   { 'n', "phonebook", OPT_ARG, "NUM=HOST:PORT", G_NET, "phone book entry for ATD<NUM>",
@@ -108,6 +112,10 @@ const opt_desc OPTS[] = {
     "Separate token for read-only access to console metadata and metrics. Requires a distinct operator token. Prefer the environment.", "TCPSER_DASH_VIEW_TOKEN", 0 },
   { LO_WEB_HOST, "web-host", OPT_ARG, "NAME[,NAME]", G_MON, "host names the web console answers to without a token",
     "Host names the web console answers to when no token is set (comma separated). Without a token it otherwise accepts only an IP address or `localhost` in the `Host` header, which stops DNS-rebinding attacks from web pages.", "TCPSER_DASH_HOST", 0 },
+  { LO_WEB_SCREEN, "web-screen", OPT_FLAG, NULL, G_MON, "preview the inbound call's 40x25 PETSCII display",
+    "Show BBS output for incoming calls in the operator console. Requires loopback and an operator token. Echoed data can be private.", NULL, 0 },
+  { LO_NO_WEB_SCREEN, "no-web-screen", OPT_FLAG, NULL, G_MON, "disable the PETSCII screen preview",
+    "Disable the screen preview. Equivalent to web-screen = no.", NULL, 0 },
   { LO_WEB_TRAFFIC, "web-traffic", OPT_FLAG, NULL, G_MON, "include payload bytes in the web traffic feed",
     "Include session content in the web traffic feed. Requires a token and a loopback web listener. BBS logins may be visible.", "TCPSER_DASH_TRAFFIC", 0 },
   { LO_NO_WEB_TRAFFIC, "no-web-traffic", OPT_FLAG, NULL, G_MON, "hide payload bytes, including when TCPSER_DASH_TRAFFIC is set",
@@ -186,6 +194,7 @@ void opt_print_help(FILE *out, const char *prog) {
     "         %s -v PORT   [options]        ip232 over TCP (VICE)\n"
     "         %s --config FILE [overrides]  everything from a file\n"
     "         %s                           check the default config and exit\n"
+    "         %s demo [-H PORT]             sample console, loopback only\n"
     "         %s doctor [same options]      also probe local ports and device access\n"
     "         %s check [same options]       validate and print the configuration\n"
     "         %s help config|markdown|man   config template / option tables\n"
@@ -193,7 +202,7 @@ void opt_print_help(FILE *out, const char *prog) {
     "  QUICK START\n"
     "    %s -d /dev/ttyUSB0 -s 2400 -p 6400 -x\n"
     "    (serial @2400 baud, listen on TCP 6400, BACKSPACE-x2 bot gate)\n",
-    VERSION, EDITION, prog, prog, prog, prog, prog, prog, prog, prog);
+    VERSION, EDITION, prog, prog, prog, prog, prog, prog, prog, prog, prog);
   const char *group = NULL;
   for(int i = 0; i < OPTS_COUNT; i++) {
     const opt_desc *o = &OPTS[i];
@@ -300,6 +309,7 @@ void opt_print_config_template(FILE *out) {
     "# web console on localhost (put nginx + TLS in front to expose it)\n"
     "#web        = 8080\n"
     "#web-bind   = 127.0.0.1\n"
+    "#web-screen = yes  # private BBS output, requires TCPSER_DASH_TOKEN\n"
     "#name       = My BBS\n"
     "\n"
     "# notifications\n"
@@ -309,6 +319,7 @@ void opt_print_config_template(FILE *out) {
     "device        = /dev/ttyUSB0\n"
     "speed         = 2400\n"
     "#init         = &C0&K3\n"
+    "#receive-only = yes  # reject all outbound ATD commands\n"
     "backspace-gate = yes\n"
     "#password     = env:TCPSER_GATE_PASSWORD\n"
     "gate-timeout  = 20\n"
@@ -361,6 +372,9 @@ static int emit(char **argv, int *argc, int cap, const kv_t *kv, const char *pat
     else if(is_false(kv->val)) {
       /* "no" must be able to undo what a [line] inherits from the one before */
       const char *disable = kv->o->id == 'x' ? "--no-gate" :
+                            kv->o->id == LO_RECEIVE_ONLY ? "--allow-dial" :
+                            kv->o->id == LO_ALLOW_DIAL ? "--receive-only" :
+                            kv->o->id == LO_WEB_SCREEN ? "--no-web-screen" :
                             kv->o->id == LO_WEB_TRAFFIC ? "--no-web-traffic" : NULL;
       if(disable && push(argv, argc, cap, disable)) return cfg_error(path, kv->lineno, "too many settings%s", "");
     }

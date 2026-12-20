@@ -153,6 +153,7 @@ void print_config_summary(FILE *out, modem_config cfg[], int modem_count, port_c
             cfg[i].dce_data.port_speed);
     if(cfg[i].line_speed != cfg[i].dce_data.port_speed) fprintf(out, " (CONNECT says %d)", cfg[i].line_speed);
     fprintf(out, ", %s", gate);
+    if(cfg[i].receive_only) fprintf(out, " [receive only]");
     if(cfg[i].direct_conn) fprintf(out, " [direct %s]", cfg[i].direct_conn_num);
     if(cfg[i].cur_line[0]) fprintf(out, ", init AT%s", cfg[i].cur_line);
     if(cfg[i].invert_dcd) fprintf(out, ", DCD inverted");
@@ -184,6 +185,7 @@ void print_config_summary(FILE *out, modem_config cfg[], int modem_count, port_c
       fprintf(out, "  Web:     http://%s:%d/%s\n", webserver_get_bind(), webserver_get_port(), webserver_has_token() ? "  (token required)" : "  (no token)");
       fprintf(out, "  Traffic: %s\n", webserver_traffic_enabled() ? "web payload previews ON (may include BBS passwords)" : "web metadata only");
     }
+    if(webserver_screen_enabled()) fprintf(out, "  Screen:  PETSCII preview ON (incoming calls, operator only)\n");
     const char *bl = getenv("TCPSER_BLOCKLIST");
     fprintf(out, "  Blocks:  %s\n", bl && bl[0] ? bl : "tcpser.blocklist (working directory)");
     if(log_get_trace_flags() & TRACE_MONITOR) fprintf(out, "  TUI:     -M terminal dashboard\n");
@@ -211,7 +213,7 @@ static int subcommand(int argc, char **argv) {
     g_check_mode = 1;
     return 1;
   }
-  usage_error(argv[0], "unknown command '%s' (commands: check, doctor, help, version; or start with -d/-v/--config)", w);
+  usage_error(argv[0], "unknown command '%s' (commands: check, doctor, demo, help, version; or start with -d/-v/--config)", w);
 }
 
 /* Expand --config FILE (anywhere, repeatable) into the equivalent long options,
@@ -369,6 +371,12 @@ int init(int argc,
         if((opt == LO_WEB_TOKEN || opt == LO_WEB_VIEW_TOKEN) && !optarg[0]) usage_error(argv[0], "%s cannot be empty", optname(opt));
         if(setenv(opt_by_id(opt)->env, optarg, 1) != 0)
           usage_error(argv[0], "cannot apply %s: %s", optname(opt), strerror(errno));
+        break;
+      case LO_RECEIVE_ONLY: case LO_ALLOW_DIAL:
+        cfg[i].receive_only = opt == LO_RECEIVE_ONLY;
+        break;
+      case LO_WEB_SCREEN: case LO_NO_WEB_SCREEN:
+        webserver_set_screen(opt == LO_WEB_SCREEN);
         break;
       case LO_NO_WEB_TRAFFIC:
         if(unsetenv("TCPSER_DASH_TRAFFIC") != 0)
@@ -664,6 +672,7 @@ int init(int argc,
             safe_strncpy(cfg[i].pre_connect_file, cfg[i - 1].pre_connect_file, sizeof(cfg[i].pre_connect_file));
             safe_strncpy(cfg[i].access_granted_file, cfg[i - 1].access_granted_file, sizeof(cfg[i].access_granted_file));
             safe_strncpy(cfg[i].on_gate_success_script, cfg[i - 1].on_gate_success_script, sizeof(cfg[i].on_gate_success_script));
+            cfg[i].receive_only = cfg[i - 1].receive_only;
             cfg[i].gate_mode = cfg[i - 1].gate_mode;
             safe_strncpy(cfg[i].gate_password, cfg[i - 1].gate_password, sizeof(cfg[i].gate_password));
             cfg[i].gate_timeout = cfg[i - 1].gate_timeout;
@@ -734,6 +743,8 @@ int init(int argc,
 
   if(optind < argc) usage_error(argv[0], "unexpected positional argument after options");
   for(j = 0; j < i; j++) {
+    if(cfg[j].receive_only && cfg[j].direct_conn && cfg[j].direct_conn_num[0] && cfg[j].direct_conn_num[0] != ':')
+      usage_error(argv[0], "line %d: --receive-only conflicts with outbound --direct", j);
     if(cfg[j].dce_data.is_ip232) resolve_ip232(argv[0], &cfg[j].dce_data);
   }
   if(analyzer_mode && *analyzer_mode && cfg[0].dce_data.is_ip232)
@@ -780,6 +791,7 @@ int init(int argc,
   }
 
   /* TCPSER_DASH_* may have been set by --web-bind etc. after -H */
+  if(webserver_screen_enabled() && !webserver_get_port()) usage_error(argv[0], "--web-screen requires --web PORT");
   if(webserver_get_port() > 0) webserver_read_env();
 
   /* Workers inherit the process environment. Remove credentials only

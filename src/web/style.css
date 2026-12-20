@@ -262,3 +262,36 @@ a { color: var(--tur); }
   .feed li { grid-template-columns: 1fr; gap: 2px; } .feed .n { text-align: left; }
 }
 .list li .allowed { margin-left: auto; color: var(--grn); }
+
+/* Caller statistics and individual line monitor */
+.visits, .tune, .timing { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 2ch; }
+.visits { justify-content: space-between; margin: 0 0 12px; }
+.visits dl { display: flex; flex: 1 1 50%; flex-wrap: wrap; gap: 12px 3ch; margin: 0; }
+.visits dt, #visit-note, #timeline-note { font-size: 12px; color: var(--fg-dim); }
+.visits dd { margin: 0; color: var(--fg-hi); font-size: 19px; }
+#by-hour { margin: 5px 0; }
+.tune { margin-bottom: 22px; color: var(--tur); overflow-wrap: anywhere; }
+#channel { max-width: 100%; font: inherit; background: var(--bg); color: var(--fg-hi);
+  border: 1px solid var(--rule); padding: 5px 1ch; cursor: pointer; }
+#channel:focus-visible { outline: 2px solid var(--yel); }
+.monitor-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(360px, 1fr); gap: 16px; }
+#screen-holder { display: grid; place-items: center; background: #080e22; aspect-ratio: 8/5; }
+#screen { display: block; width: 100%; height: auto; }
+#screen-state { max-width: 42ch; text-align: center; padding: 12px; color: var(--fg-hi); }
+#screen-caption { padding-top: 6px; }
+.timing { justify-content: space-between; color: var(--tur); }
+.timeline { list-style: none; padding: 0; margin: 12px 0; }
+.timeline li { display: grid; grid-template-columns: 9ch 1fr auto; gap: 0 1ch; padding: 6px 0;
+  border-top: 1px dotted var(--dot); overflow-wrap: anywhere; }
+.timeline .when { color: var(--blu); }
+.timeline .why { grid-column: 2 / -1; color: var(--fg-dim); }
+.timeline li:first-child .state { color: var(--yel); }
+@media (max-width: 860px) {
+  .monitor-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .visits dl { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fit,minmax(12ch,1fr)); }
+}
+@media (max-width: 640px) {
+  .tabs .link { grid-column: 2; align-self: center; padding: 0 6px; }
+  .tune { gap: 8px; }
+  #channel { min-height: 40px; }
+}

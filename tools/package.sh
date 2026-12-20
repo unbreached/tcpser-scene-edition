@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build the selected Git revision in isolation. No installed files are touched.
-# Run from the source repository with: sh tools/package.sh [v1.5.0]
+# Run from the source repository with: sh tools/package.sh [v1.6.0]
 set -eu
 cd "$(dirname "$0")/.."
 rev=$(git rev-parse --verify "${1:-HEAD}^{tree}")

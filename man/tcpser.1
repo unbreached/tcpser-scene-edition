@@ -1,5 +1,5 @@
 .\"                                      Hey, EMACS: -*- nroff -*-
-.TH TCPSER 1 "December 20, 2026" "tcpser 1.5.0"
+.TH TCPSER 1 "December 20, 2026" "tcpser 1.6.0"
 .SH NAME
 tcpser \- Hayes compatible modem emulator over TCP/IP
 .SH SYNOPSIS
@@ -18,6 +18,9 @@ tcpser \- Hayes compatible modem emulator over TCP/IP
 .B tcpser check
 [\fIsame options\fP]
 .br
+.B tcpser demo
+[\-H \fIport\fP]
+.br
 .B tcpser doctor
 [\fIsame options\fP]
 .br
@@ -33,6 +36,15 @@ Turbo232, GLINK232, and userport RS232 adapters.
 This hardened fork adds a security gate (bot protection), persistent IP
 blocklist, PETSCII pre-connect screens, and an RS232 analyzer mode for
 diagnosing adapter wiring.
+.PP
+Run \fBtcpser demo\fP to explore a read-only sample console at
+http://127.0.0.1:8080/ without a modem or configuration file.
+Use \fB\-H\fP to choose another port.
+.PP
+In the web console, press 5 to select a line and inspect its recent
+call transitions. The optional \fB\-\-web\-screen\fP preview displays
+BBS output for the current incoming call and can include private messages.
+F3 summarizes up to 256 completed incoming calls since startup.
 .SH OPTIONS
 Every option has a short flag, a long flag and a configuration-file key of the
 same name. Values are validated at startup; a bad value prints a message and
@@ -74,6 +86,12 @@ On\-connect caller speed menu for CBase: \fBspeed=pokeval\fP pairs, e.g. \fB\-b 
 .TP
 \fB\-p\fP, \fB\-\-listen\fP \fIPORT[:MODEMS]\fP
 TCP listen port (default 6400, all modems). Repeatable; \fB\-p 23:0,1 \-p 64128:2\fP routes ports to specific lines.
+.TP
+\fB\-\-receive\-only\fP
+Reject ATD and redial with ERROR on this line. Incompatible with outbound \-\-direct. Inherited by subsequent lines.
+.TP
+\fB\-\-allow\-dial\fP
+Permit dialling again after \-\-receive\-only. Equivalent to receive\-only = no.
 .TP
 \fB\-\-listen\-bind\fP \fIADDR\fP
 IPv4 address for all caller ports (default \fB0.0.0.0\fP). Use \fB127.0.0.1\fP for local testing. Also the environment variable \fBTCPSER_LISTEN_BIND\fP.
@@ -179,6 +197,12 @@ Separate token for read\-only access to console metadata and metrics. Requires a
 \fB\-\-web\-host\fP \fINAME[,NAME]\fP
 Host names the web console answers to when no token is set (comma separated). Without a token it otherwise accepts only an IP address or \fBlocalhost\fP in the \fBHost\fP header, which stops DNS\-rebinding attacks from web pages. Also the environment variable \fBTCPSER_DASH_HOST\fP.
 .TP
+\fB\-\-web\-screen\fP
+Show BBS output for incoming calls in the operator console. Requires loopback and an operator token. Echoed data can be private.
+.TP
+\fB\-\-no\-web\-screen\fP
+Disable the screen preview. Equivalent to web\-screen = no.
+.TP
 \fB\-\-web\-traffic\fP
 Include session content in the web traffic feed. Requires a token and a loopback web listener. BBS logins may be visible. Also the environment variable \fBTCPSER_DASH_TRAFFIC\fP.
 .TP
@@ -221,6 +245,9 @@ tries ./tcpser.conf, /etc/tcpser/tcpser.conf and /usr/local/etc/tcpser/tcpser.co
 in order. If none exists it shows help. Explicit check and doctor commands
 with no options require a default configuration.
 .PP
+.B tcpser demo
+[\-H \fIport\fP]
+.br
 .B tcpser doctor
 also tests local port availability by binding without listening, and checks
 access to serial devices without opening them. An unavailable resource

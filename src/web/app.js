@@ -5,7 +5,7 @@
  *   POST /api/unblock           clear timed blocks
  *   POST /api/allow/<ip>        add an address to the allowlist (never blocked or rate limited)
  *   POST /api/unallow/<ip>      remove it again
- * Screens: F2 status, F3 callers, F4 traffic, F6 security (also keys 1-4).
+ * Screens: F2 status, F3 callers, F4 traffic, F6 security, 5 monitor (keys 1-5).
  * Everything caller-derived is rendered with textContent, never innerHTML. */
 (function () {
   "use strict";
@@ -17,8 +17,8 @@
   const timeOf = (iso) => { const d = new Date(iso); return isNaN(d) ? "--:--:--" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }); };
   const dateOf = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString(); };
   const BLOCKS = " ▁▂▃▄▅▆▇█";
-  const PAGES = ["status", "callers", "traffic", "security"];
-  const PAGE_KEYS = { F2: "status", F3: "callers", F4: "traffic", F6: "security", "1": "status", "2": "callers", "3": "traffic", "4": "security" };
+  const PAGES = ["status", "callers", "traffic", "security", "monitor"];
+  const PAGE_KEYS = { F2: "status", F3: "callers", F4: "traffic", F6: "security", "1": "status", "2": "callers", "3": "traffic", "4": "security", "5": "monitor" };
 
   let readOnly = false;
   let mode = "petscii", paused = false, lastData = null, frozen = null, pendingAsk = null, es = null, page = "status";
@@ -38,7 +38,7 @@
       b.classList.toggle("on", b.dataset.page === p);
       b.setAttribute("aria-pressed", String(b.dataset.page === p));
     });
-    if (save) pref("page", p);
+    if (save && !window.__TCPSER_SNAPSHOT__) pref("page", p);
     if (lastData) render(lastData);
   }
   document.querySelectorAll("#tabs button").forEach((b) => { b.onclick = () => { showPage(b.dataset.page, true); msg(""); }; });
@@ -96,7 +96,7 @@
       const s = document.createElement("span");
       s.textContent = lvl ? BLOCKS[lvl] : "·";
       if (!lvl) s.classList.add("zero");
-      if (i === values.length - 1) s.classList.add("now");
+      if (!opts.fixed && i === values.length - 1) s.classList.add("now");
       s.title = (opts.label ? opts.label(i) + ": " : "") + (opts.fmt ? opts.fmt(v) : v);
       el.appendChild(s);
     });
@@ -167,6 +167,7 @@
       const route = l.direction === "outbound" ? "OUTBOUND" : l.caller_port ? "INBOUND :" + l.caller_port :
                     l.ports && l.ports.length ? "LISTEN :" + l.ports.join(" :") : "NO INBOUND ROUTE";
       detail.append(span(l.link === "attached" ? "dim" : "warn", link), span("dim", route));
+      if (l.receive_only) detail.append(span("ok", "RECEIVE ONLY"));
       if (l.gate) detail.append(span("dim", "GATE " + l.gate.mode.toUpperCase()));
       if (l.reason && l.reason !== "ready") detail.append(span("dim", l.reason.toUpperCase()));
       row.append(detail);
@@ -188,6 +189,26 @@
     if (!IPV4.test(ip)) { msg("NOT AN IPV4 ADDRESS: " + (ip || "(EMPTY)"), "err"); return; }
     f.value = ""; f.blur(); allowIp(ip);
   });
+  const monitor = window.createMonitor({ $, span, timeOf, fmtDur, b64, GFX });
+  function renderAnalytics(a) {
+    $("sessions").hidden = !a;
+    if (!a) return;
+    const host = $("visit-summary");
+    host.replaceChildren();
+    for (const [label, value] of [["CALLS", a.calls], ["UNIQUE IPS", a.unique], ["RETURNING IPS", a.returning],
+      ["AVERAGE", a.calls ? fmtDur(a.average_s) : "—"], ["LONGEST", a.calls ? fmtDur(a.longest_s) : "—"]]) {
+      const item = document.createElement("div"), dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = label;
+      dd.textContent = value;
+      item.append(dt, dd);
+      host.append(item);
+    }
+    const peak = Math.max(...a.hours);
+    const hour = (h) => String(h).padStart(2, "0") + ":00";
+    $("peak").textContent = a.calls ? "BUSIEST HOUR  " + hour(a.hours.indexOf(peak)) + " · " + peak : "SERVER HOUR";
+    bars($("by-hour"), a.hours, {fixed:true, label:hour});
+    $("visit-note").textContent = "LAST 256 COMPLETED INBOUND CALLS SINCE STARTUP  ·  SERVER TIME  ·  RETURNING IPS HAVE TWO OR MORE CALLS";
+  }
   function renderCallers(hist, allowed) {
     const host = $("callers"); host.textContent = ""; $("callers-empty").hidden = hist.length > 0;
     hist.forEach((h) => {
@@ -237,8 +258,8 @@
     const focusKey = parent && focused.dataset.focusKey;
     if (lastData && lastData.access !== d.access) { location.replace("/"); return; }
     lastData = d;
-    readOnly = d.access === "viewer";
-    $("sysname").textContent = readOnly ? "READ ONLY" : "TCPSER";
+    readOnly = d.access === "viewer" || !!d.demo;
+    $("sysname").textContent = d.demo ? "DEMO" : readOnly ? "READ ONLY" : "TCPSER";
     $("allow-form").hidden = readOnly;
     $("bbs-name").textContent = d.name || "TCPSER CONSOLE"; document.title = (d.name || "tcpser") + " console";
     $("version").textContent = d.version; $("uptime").textContent = fmtUp(d.uptime_s);
@@ -262,7 +283,8 @@
     // render only what is on screen (plus the cheap bits), the rest on page switch
     if (page === "status") { renderLines(d.lines); renderCharts(d); }
     const allowed = d.allowlist || [];
-    if (page === "callers") renderCallers(d.history, allowed);
+    if (page === "callers") { renderAnalytics(d.analytics); renderCallers(d.history, allowed); }
+    monitor(page === "monitor" ? d : null);
     if (page === "traffic") renderTraffic(d);
     renderBlocklist(d.blocklist, allowed); renderAllowlist(allowed); renderEvents(d.events);
     if (focusKey) {
@@ -279,6 +301,7 @@
     method: "POST", headers: { "X-Requested-With": "tcpser", ...headers }
   });
   function stopStream() {
+    monitor(null);
     clearTimeout(retry);
     if (es) es.close();
     es = null;
@@ -306,7 +329,6 @@
     finally { token.value = ""; button.disabled = false; token.focus(); }
   };
   async function exitConsole() {
-    if (window.__TCPSER_SNAPSHOT__) { msg("SNAPSHOT: NO ACTIVE SESSION"); return; }
     try {
       const r = await post("/api/logout");
       if (!r.ok && r.status !== 401) throw new Error();
@@ -355,8 +377,14 @@
       reconnect();
     }
   }
-  { const p = pref("page"); showPage(PAGES.includes(p) ? p : "status", false); }
-  if (window.__TCPSER_SNAPSHOT__) { render(window.__TCPSER_SNAPSHOT__); setLink("SNAPSHOT", "warn"); msg("STATIC SNAPSHOT. ACTIONS ARE INERT. F2/F3/F4/F6 OR 1-4 SWITCH SCREENS."); }
+  { const p = !window.__TCPSER_SNAPSHOT__ && pref("page"); showPage(PAGES.includes(p) ? p : "status", false); }
+  if (window.__TCPSER_SNAPSHOT__) {
+    const data = window.__TCPSER_SNAPSHOT__;
+    render(data);
+    setLink(data.demo ? "SAMPLE" : "SNAPSHOT", "warn");
+    for (const key of ["F10", "F12"]) $("fkeys").querySelector('[data-f="' + key + '"]').disabled = true;
+    msg(data.demo ? "DEMO  ·  SAMPLE CALLS ONLY  ·  PRESS 5 FOR THE PETSCII MONITOR" : "STATIC SNAPSHOT. ACTIONS ARE INERT. USE 1-5 TO SWITCH SCREENS.");
+  }
   else refresh();
   async function act(path, okText, headers) {
     if (window.__TCPSER_SNAPSHOT__) { msg("SNAPSHOT: ACTION NOT SENT", "err"); return; }
@@ -387,7 +415,8 @@
       return;
     }
     if (k === "F9") { if (!lastData || !lastData.blocklist.some((b) => b.kind === "timed")) { msg("NO TIMED BLOCKS", "err"); return; } ask("CLEAR ALL TIMED BLOCKS?", () => act("/api/unblock", "TIMED BLOCKS CLEARED")); return; }
-    if (k === "F10") { if (!window.__TCPSER_SNAPSHOT__) location.href = "/metrics"; else msg("SNAPSHOT: NO METRICS ENDPOINT", "err"); return; }
+    if (window.__TCPSER_SNAPSHOT__ && (k === "F10" || k === "F12")) return;
+    if (k === "F10") { location.href = "/metrics"; return; }
     if (k === "F12") { ask("EXIT AND SIGN OUT OF THIS CONSOLE?", exitConsole); }
   }
   document.querySelectorAll(".fkeys button").forEach((b) => { b.onclick = () => fkey(b.dataset.f); const t = b.textContent.split("="); b.textContent = ""; const k = document.createElement("b"); k.textContent = t[0] + "="; b.append(k, t[1] || ""); });

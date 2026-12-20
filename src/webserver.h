@@ -10,5 +10,8 @@ int webserver_get_port(void);
 const char *webserver_get_bind(void);
 int webserver_has_token(void);
 int webserver_traffic_enabled(void);
+void webserver_set_screen(int enabled);
+int webserver_screen_enabled(void);
+int webserver_demo(int port);
 
 #endif

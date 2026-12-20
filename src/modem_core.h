@@ -102,6 +102,7 @@ typedef struct modem_config {
   char local_answer[256];
   char remote_answer[256];
   char inactive[256];
+  int receive_only;
   int direct_conn;
   char direct_conn_num[256];
 
@@ -223,9 +224,9 @@ int mdm_answer(modem_config *cfg);
 int mdm_print_speed(modem_config *cfg);
 int mdm_connect(modem_config *cfg);
 int mdm_listen(modem_config *cfg);
-int mdm_disconnect(modem_config *cfg, unsigned char force);
+int mdm_disconnect(modem_config *cfg, unsigned char force, const char *reason);
 /* quiet: the hangup was asked for by an AT command, whose own OK is the only result */
-int mdm_hangup(modem_config *cfg, unsigned char force, int quiet);
+int mdm_hangup(modem_config *cfg, unsigned char force, int quiet, const char *reason);
 void mdm_dial_abort(modem_config *cfg);
 void mdm_dial_done(modem_config *cfg);
 int mdm_write_file(modem_config *cfg, const char *path);

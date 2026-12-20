@@ -1219,6 +1219,8 @@ void dashboard_line_init(int idx, const char *device, int speed, void *cfg) {
   l->speed = speed;
   l->dtr = !((modem_config *)cfg)->dce_data.is_ip232;
   l->reason = "ready";
+  l->setup_ms = -1;
+  l->phase_ms = mono_ms();
   l->cfg = cfg;
   if(!g_dash.modem_cfg) g_dash.modem_cfg = cfg;
   pthread_mutex_unlock(&dash_mutex);
@@ -1247,6 +1249,29 @@ void dashboard_line_dcd(int idx, int dcd) {
   pthread_mutex_unlock(&dash_mutex);
 }
 
+/* The dashboard owns the preview, not the traffic log. Only the data
+ * path from an answered inbound call feeds it. */
+void dashboard_screen_write(int idx, const unsigned char *data, int len) {
+  if(idx < 0 || idx >= DASH_MAX_LINES) return;
+  pthread_mutex_lock(&dash_mutex);
+  dash_line_t *l = &g_dash.lines[idx];
+  if(l->connected && !l->outbound) pet_write(&l->screen, data, len);
+  pthread_mutex_unlock(&dash_mutex);
+}
+
+static void transition(dash_line_t *l, dash_phase_t phase, const char *reason) {
+  long long now = mono_ms();
+  if(l->transitions < DASH_TRANSITIONS) l->transitions++;
+  memmove(l->timeline + 1, l->timeline, (l->transitions - 1) * sizeof(*l->timeline));
+  l->timeline[0] = (dash_transition){time(NULL), phase, reason, now - l->phase_ms};
+  if(phase == DASH_GATING || phase == DASH_DIALING) l->setup_ms = -1;
+  if(phase == DASH_CONNECTED && (l->phase == DASH_RINGING || l->phase == DASH_DIALING))
+    l->setup_ms = now - l->phase_ms;
+  l->phase = phase;
+  l->reason = reason;
+  l->phase_ms = now;
+}
+
 /* Only the bridge writes transitions, including those from AT commands. */
 void dashboard_line_phase(int idx, dash_phase_t phase, const char *reason) {
   if(!g_dash.enabled || idx < 0 || idx >= DASH_MAX_LINES) return;
@@ -1262,8 +1287,7 @@ void dashboard_line_phase(int idx, dash_phase_t phase, const char *reason) {
     l->caller_port = 0;
     l->peer_ip[0] = 0;
   }
-  l->phase = phase;
-  l->reason = reason;
+  transition(l, phase, reason);
   l->connected = phase == DASH_CONNECTED;
   l->speed = c->dce_data.port_speed;
   if(dashboard_line_has_call(l)) {
@@ -1276,6 +1300,7 @@ void dashboard_line_phase(int idx, dash_phase_t phase, const char *reason) {
     if(l->connected) {
       l->outbound = c->conn_type == MDM_CONN_OUTGOING;
       l->session_start = now;
+      if(webserver_screen_enabled() && !l->outbound) pet_reset(&l->screen);
       l->bytes_in = l->bytes_out = 0;
     }
   }
@@ -1292,7 +1317,44 @@ void dashboard_line_dtr(int idx, int dtr) {
   pthread_mutex_unlock(&dash_mutex);
 }
 
-void dashboard_line_closed(int idx) {
+/* Recompute only on hangup. The bounded window naturally drops old
+ * addresses and never goes into the persistent stats file. */
+static int compare_ip(const void *a, const void *b) {
+  return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static void record_visit(const dash_line_t *l, unsigned seconds) {
+  dash_analytics *a = &g_dash.analytics;
+  struct tm local;
+  if(!l->peer_ip[0] || !localtime_r(&l->session_start, &local)) return;
+  dash_visit *v = &a->visits[a->head];
+  snprintf(v->ip, sizeof(v->ip), "%s", l->peer_ip);
+  v->hour = local.tm_hour;
+  v->duration = seconds;
+  a->head = (a->head + 1) % DASH_VISITS;
+  if(a->calls < DASH_VISITS) a->calls++;
+  const char *ips[DASH_VISITS];
+  unsigned long long sum = 0;
+  a->unique = a->returning = a->longest = 0;
+  memset(a->hours, 0, sizeof(a->hours));
+  for(unsigned i = 0; i < a->calls; i++) {
+    v = &a->visits[i];
+    ips[i] = v->ip;
+    a->hours[v->hour]++;
+    if(v->duration > a->longest) a->longest = v->duration;
+    sum += v->duration;
+  }
+  a->average = (unsigned)(sum / a->calls);
+  qsort(ips, a->calls, sizeof(*ips), compare_ip);
+  for(unsigned i = 0; i < a->calls; ) {
+    unsigned start = i++;
+    while(i < a->calls && !strcmp(ips[start], ips[i])) i++;
+    a->unique++;
+    if(i - start > 1) a->returning++;
+  }
+}
+
+void dashboard_line_closed(int idx, const char *reason) {
   if(!g_dash.enabled || idx < 0 || idx >= DASH_MAX_LINES) return;
   pthread_mutex_lock(&dash_mutex);
   dash_line_t *l = &g_dash.lines[idx];
@@ -1301,14 +1363,16 @@ void dashboard_line_closed(int idx) {
     snprintf(h->ip, sizeof(h->ip), "%s", l->peer_ip[0] ? l->peer_ip : "?");
     h->connect_time = l->session_start;
     h->disconnect_time = time(NULL);
-    h->duration = (int)(h->disconnect_time - l->session_start);
+    h->duration = (int)((mono_ms() - l->phase_ms) / 1000);
+    if(!l->outbound && webserver_get_port()) record_visit(l, h->duration);
     h->result = 3;
     h->bytes_in = (int)l->bytes_in;
     h->bytes_out = (int)l->bytes_out;
     g_dash.history_head = (g_dash.history_head + 1) % DASH_HISTORY_LINES;
     if(g_dash.history_count < DASH_HISTORY_LINES) g_dash.history_count++;
   }
-  l->phase = DASH_IDLE; l->reason = "disconnected";
+  transition(l, DASH_IDLE, reason);
+  memset(&l->screen, 0, sizeof(l->screen));
   l->connected = l->outbound = l->caller_port = 0;
   l->session_start = 0; l->peer_ip[0] = 0;
   l->bytes_in = l->bytes_out = 0;

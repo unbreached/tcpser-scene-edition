@@ -10,6 +10,7 @@
 #include "version.h"
 #include "connlog.h"
 #include "dashboard.h"
+#include "webserver.h"
 #include "bridge.h"
 #include "ip.h"
 #include "phone_book.h"
@@ -79,6 +80,7 @@ void mdm_init_config(modem_config *cfg) {
   cfg->remote_answer[0] = 0;
   cfg->no_answer[0] = 0;
   cfg->inactive[0] = 0;
+  cfg->receive_only = FALSE;
   cfg->direct_conn = FALSE;
   cfg->direct_conn_num[0] = 0;
   cfg->gate_pending = FALSE;
@@ -553,8 +555,8 @@ int mdm_write_file(modem_config *cfg, const char *path) {
   return 0;
 }
 
-int mdm_disconnect(modem_config* cfg, unsigned char force) {
-  return mdm_hangup(cfg, force, FALSE);
+int mdm_disconnect(modem_config* cfg, unsigned char force, const char *reason) {
+  return mdm_hangup(cfg, force, FALSE, reason);
 }
 
 /* Hang up. Result codes follow Hayes: a call that was up ends with one
@@ -562,7 +564,7 @@ int mdm_disconnect(modem_config* cfg, unsigned char force) {
  * case that command's OK is the only result. Hanging up an idle line says
  * nothing: the old code sent an extra OK here, so idle ATH answered OK twice
  * and a late "peer closed" event produced a stray OK after NO CARRIER. */
-int mdm_hangup(modem_config* cfg, unsigned char force, int quiet) {
+int mdm_hangup(modem_config* cfg, unsigned char force, int quiet, const char *reason) {
   int type;
 
   LOG_ENTER();
@@ -592,7 +594,7 @@ int mdm_hangup(modem_config* cfg, unsigned char force, int quiet) {
        * always written as 0) */
       long bin = 0, bout = 0;
       dashboard_line_bytes(cfg->idx, &bin, &bout);
-      dashboard_line_closed(cfg->idx);
+      dashboard_line_closed(cfg->idx, reason);
       if(cfg->conn_established > 0) {
         int dur = (int)(mono_now() - cfg->conn_established);
         connlog_session_end(cfg->last_peer, dur, bin, bout);
@@ -702,6 +704,11 @@ int mdm_parse_cmd(modem_config* cfg) {
         }
         break;
       case 'D':
+        if(cfg->receive_only) {
+          LOG(LOG_INFO, "Line %d: outbound dial refused (receive only)", cfg->idx);
+          cmd = AT_CMD_ERR;
+          break;
+        }
         if(end > start) {
           {
             int dlen = end - start;
@@ -751,7 +758,7 @@ int mdm_parse_cmd(modem_config* cfg) {
                cfg->is_ringing) {
               LOG(LOG_INFO, "ATH0 ignored (ringing, within grace period)");
             } else {
-              mdm_hangup(cfg, FALSE, TRUE);   /* the command's OK is the result */
+              mdm_hangup(cfg, FALSE, TRUE, "local hangup");   /* the command's OK is the result */
             }
           } else if(num == 1) {
             mdm_off_hook(cfg);
@@ -892,7 +899,7 @@ int mdm_parse_cmd(modem_config* cfg) {
            * if online. Used to reset compiled-in defaults — wiping inverted
            * DCD, &C0 and &K3 — and never answered OK. */
           if(cfg->conn_type != MDM_CONN_NONE) {
-            mdm_hangup(cfg, FALSE, TRUE);
+            mdm_hangup(cfg, FALSE, TRUE, "modem reset");
           }
           mdm_reset_profile(cfg);
           if(cfg->is_cmd_mode == TRUE)
@@ -1067,7 +1074,7 @@ int mdm_handle_timeout(modem_config *cfg) {
     /* -T screen: was parsed and documented but never sent */
     if(cfg->inactive[0] && cfg->line_data.is_connected && cfg->line_data.fd >= 0)
       writeFile(cfg->inactive, cfg->line_data.fd);
-    mdm_disconnect(cfg, FALSE);
+    mdm_disconnect(cfg, FALSE, "inactivity timeout");
   }
   return 0;
 }
@@ -1098,9 +1105,11 @@ int mdm_parse_data(modem_config *cfg, unsigned char *data, int len) {
        * hangup, no session limit, no dashboard hangup) for as long as the
        * peer likes. */
       LOG(LOG_WARN, "Caller on line %d is not reading (or is gone); hanging up", cfg->idx);
-      mdm_disconnect(cfg, FALSE);
+      mdm_disconnect(cfg, FALSE, "write failure");
       return 0;
     }
+    if(cfg->conn_type == MDM_CONN_INCOMING && webserver_screen_enabled())
+      dashboard_screen_write(cfg->idx, data, len);
     if(cfg->pre_break_delay == TRUE) {
       for(i = 0; i < len; i++) {
         if(dce_strip_parity(&cfg->dce_data, data[i])  == (unsigned char)cfg->s[S_REG_BREAK]) {

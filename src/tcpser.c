@@ -185,6 +185,21 @@ int main(int argc, char *argv[]) {
 
   g_start_time = time(NULL);
 
+  if(argc > 1 && !strcmp(argv[1], "demo")) {
+    long port = 8080;
+    if(argc == 4 && (!strcmp(argv[2], "-H") || !strcmp(argv[2], "--web"))) {
+      char *end;
+      port = strtol(argv[3], &end, 10);
+      if(*end || port < 1 || port > 65535) port = 0;
+    } else if(argc != 2) port = 0;
+    if(!port) { fprintf(stderr, "Usage: tcpser demo [-H PORT]\n"); return 2; }
+    if(webserver_demo((int)port) != 0) return 1;
+    fprintf(stderr, "TCPSER " VERSION " demo at http://127.0.0.1:%ld/ (sample data only, Ctrl-C to exit)\n", port);
+    while(g_running) sleep(1);
+    webserver_stop();
+    return 0;
+  }
+
   modem_count = init(argc, argv, cfg, MAX_MODEMS, ports, &port_count, all_busy, sizeof(all_busy), &analyzer_mode);
 
   if(analyzer_mode) {

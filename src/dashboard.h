@@ -2,6 +2,10 @@
 #define DASHBOARD_H
 
 #include <time.h>
+#include "petscii.h"
+
+#define DASH_TRANSITIONS 12
+#define DASH_VISITS 256
 
 #define DASH_TRAFFIC_LINES 16
 #define DASH_HISTORY_LINES 12
@@ -11,6 +15,23 @@
 typedef enum {
   DASH_IDLE, DASH_GATING, DASH_RINGING, DASH_DIALING, DASH_CONNECTED, DASH_PHASES
 } dash_phase_t;
+
+typedef struct {
+  time_t when;
+  dash_phase_t phase;
+  const char *reason;
+  long long previous_ms;
+} dash_transition;
+
+typedef struct {
+  char ip[64];
+  unsigned hour, duration;
+} dash_visit;
+
+typedef struct {
+  dash_visit visits[DASH_VISITS];
+  unsigned head, calls, unique, returning, average, longest, hours[24];
+} dash_analytics;
 
 /* One modem line (one -d/-v) as the dashboards see it. */
 typedef struct {
@@ -24,6 +45,10 @@ typedef struct {
   int    dcd;                   /* commanded output, including &C0 and inversion */
   time_t call_start;            /* stable identity across gate, ring and answer */
   unsigned call_gen;
+  long long phase_ms, setup_ms;
+  dash_transition timeline[DASH_TRANSITIONS]; /* newest first */
+  int transitions;
+  pet_screen screen;
   char   peer_ip[64];
   time_t session_start;
   unsigned long bytes_in;       /* this session */
@@ -93,6 +118,7 @@ typedef struct {
   int history_head;
   int history_count;
 
+  dash_analytics analytics;
   dash_line_t  lines[DASH_MAX_LINES];
   dash_event_t events[DASH_EVENTS];
   int events_head;
@@ -137,7 +163,8 @@ const char *dashboard_phase_name(dash_phase_t phase);
 int dashboard_line_ready(const dash_line_t *l);
 int dashboard_line_has_call(const dash_line_t *l);
 void dashboard_line_bytes(int idx, long *in, long *out);
-void dashboard_line_closed(int idx);          /* records the history entry */
+void dashboard_screen_write(int idx, const unsigned char *data, int len);
+void dashboard_line_closed(int idx, const char *reason);          /* records the history entry */
 void dashboard_line_dtr(int idx, int dtr);
 /* system event for the Events panel (printf-style, <= 79 chars kept) */
 void dashboard_note(const char *fmt, ...);

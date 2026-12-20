@@ -1279,9 +1279,11 @@ def t_outbound_status():
                 line = wait_line(port, 0, "connected")
                 assert line["direction"] == "outbound" and line["caller_port"] is None
                 assert line["peer"] == "127.0.0.1"
+                assert line["setup_ms"] >= 0
             assert b"NO CARRIER" in rd(v, 3, until=b"NO CARRIER")
             assert wait_line(port, 0, "idle")["peer"] is None
         wait_line(port, 0, "idle", "waiting")
+        assert json.loads(web(port, "/api/status")[2])["analytics"]["calls"] == 0
     finally:
         srv.stop()
 
@@ -1335,6 +1337,124 @@ def t_viewer():
             assert web(port, "/api/status", headers=admin)[0] == 200
     finally:
         srv.stop()
+
+
+@test("1.6 receive-only: inherited policy survives resets, rejects redial, accepts inbound")
+def t_receive_only():
+    port = free_port()
+    check = [BIN, "check", "-v", str(free_port()), "--receive-only"]
+    assert subprocess.run(check + ["-D", "127.0.0.1:6400"], capture_output=True).returncode == 2
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = Path(tmp, "lines.conf")
+        cfg.write_text(f"[line]\nip232 = {free_port()}\nreceive-only = yes\n"
+                       f"[line]\nip232 = {free_port()}\n[line]\nip232 = {free_port()}\nreceive-only = no\n")
+        result = subprocess.run([BIN, "check", "--config", str(cfg)], capture_output=True)
+        assert result.returncode == 0 and result.stdout.count(b"[receive only]") == 2, result
+    srv = Server("-H", str(port), "--receive-only", "-v", str(free_port()), "--allow-dial")
+    try:
+        assert wait_line(port, 0, "idle")["receive_only"]
+        assert not wait_line(port, 1, "idle")["receive_only"]
+        assert web(port, "/api/screen/0")[0] == 403
+        with srv.vice() as v, socket.socket() as dest:
+            dest.bind(("127.0.0.1", 0))
+            dest.listen(1)
+            for cmd in (b"ATZ", b"AT&F"):
+                v.sendall(cmd + b"\r")
+                assert b"OK" in rd(v, until=b"OK")
+                for dial in (b"ATDT127.0.0.1:%d\r" % dest.getsockname()[1], b"A/", b"ATDL\r"):
+                    v.sendall(dial)
+                    result = rd(v, until=b"ERROR")
+                    assert b"ERROR" in result, (dial, result)
+            assert not select.select([dest], [], [], 0.1)[0]
+            with srv.caller():
+                assert b"RING" in rd(v, 3, until=b"RING")
+                v.sendall(b"ATA\r")
+                assert b"CONNECT" in rd(v, 3, until=b"CONNECT")
+    finally:
+        srv.stop()
+
+
+@test("1.6 screen: operator isolation, PETSCII, call transitions, repeat IP statistics")
+def t_screen():
+    port = free_port()
+    owner = {"X-Tcpser-Token": "test-owner"}
+    viewer = {"X-Tcpser-Token": "test-viewer"}
+    env = {"TCPSER_DASH_TOKEN": "test-owner", "TCPSER_DASH_VIEW_TOKEN": "test-viewer"}
+    check = [BIN, "check", "-v", str(free_port()), "--web-screen"]
+    for args in ([], ["-H", str(port)], ["-H", str(port), "--web-bind", "0.0.0.0", "--web-token", "sample"]):
+        assert subprocess.run(check + args, capture_output=True).returncode == 2
+    srv = Server("-H", str(port), "--web-screen", "-v", str(free_port()), env=env)
+    def status(headers=owner):
+        return json.loads(web(port, "/api/status", headers=headers)[2])
+    def screen():
+        rc, headers, body = web(port, "/api/screen/0", headers=owner)
+        assert rc == 200 and headers["Cache-Control"] == "no-store", (rc, body)
+        frame = json.loads(body)
+        return frame, base64.b64decode(frame["text"]), base64.b64decode(frame["attr"])
+    try:
+        assert web(port, "/api/screen/0")[0] == 401
+        assert web(port, "/api/screen/0", headers=owner)[0] == 204
+        assert web(port, "/api/screen/2", headers=owner)[0] == 404
+        assert not status(viewer)["screen_enabled"] and status()["screen_enabled"]
+        assert web(port, "/api/allow/127.0.0.1", "POST", {**owner, "X-Requested-With": "tcpser"})[0] == 200
+        with srv.vice() as v:
+            for n in (1, 2):
+                with srv.caller() as caller:
+                    assert b"RING" in rd(v, 3, until=b"RING")
+                    v.sendall(b"ATA\r")
+                    assert b"CONNECT" in rd(v, 3, until=b"CONNECT")
+                    line = status()["lines"][0]
+                    assert [e["state"] for e in line["timeline"][:3]] == ["connected", "ringing", "gating"]
+                    assert line["setup_ms"] == line["timeline"][0]["previous_ms"] >= 0
+                    assert screen()[1] == b" " * 1000
+                    caller.sendall(b"PRIVATE")
+                    assert b"PRIVATE" in rd(v, until=b"PRIVATE")
+                    for chunk in (b"\x93\x1eA\x12B", b"\x92C\r\n\x1d\x05Z\x0e"):
+                        v.sendall(chunk)
+                        assert chunk in rd(caller, until=chunk)
+                    frame, text, attr = screen()
+                    assert frame["call_id"] == line["call_id"] and frame["lower"]
+                    assert text[:3] == b"ABC" and text[41] == 90 and b"PRIVATE" not in text, text[:60]
+                    assert attr[:3] == bytes([5, 21, 5]) and attr[41] == 1
+                    assert web(port, "/api/screen/1", headers=owner)[0] == 204
+                    assert web(port, "/api/screen/0", headers=viewer)[0] == 403
+                    assert not status()["traffic_content"]
+                    v.sendall(b"\x93" + b"X" * 1000 + b"END")
+                    assert b"END" in rd(caller, until=b"END")
+                    assert screen()[1] == b"X" * 960 + b"END" + b" " * 37
+                assert b"NO CARRIER" in rd(v, 3, until=b"NO CARRIER")
+                assert web(port, "/api/screen/0", headers=owner)[0] == 204
+                info = status()
+                assert info["lines"][0]["timeline"][0]["reason"] == "remote hangup"
+                stats = info["analytics"]
+                assert stats["calls"] == sum(stats["hours"]) == n and len(stats["hours"]) == 24
+                assert stats["unique"] == 1 and stats["returning"] == n - 1
+                assert stats["longest_s"] >= stats["average_s"] >= 0
+    finally:
+        srv.stop()
+
+
+@test("1.6 demo: isolated console, no config, service data or actions")
+def t_demo():
+    port = free_port()
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = Path(tmp, "tcpser.conf")
+        cfg.write_text("invalid demo setting\n")
+        cmd = [os.path.abspath(BIN), "demo", "-H", str(port)]
+        env = dict(os.environ, TCPSER_DASH_BIND="invalid", TCPSER_DASH_TOKEN="ignore")
+        p = subprocess.Popen(cmd, cwd=tmp, stderr=subprocess.PIPE, env=env)
+        try:
+            assert wait_port(port)
+            assert web(port, "/")[0] == 200
+            assert b"Frozen Floppy" in web(port, "/demo.js")[2]
+            assert web(port, "/api/status")[0] == web(port, "/metrics")[0] == 404
+            assert web(port, "/api/login", "POST")[0] == 404
+        finally:
+            p.terminate()
+            err = p.communicate(timeout=8)[1]
+            assert not SAN_RE.search(err) and p.returncode == 0, err
+        assert list(Path(tmp).iterdir()) == [cfg]
+        assert subprocess.run(cmd + ["-v", "1"], capture_output=True).returncode == 2
 
 
 if __name__ == "__main__":

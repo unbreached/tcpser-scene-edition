@@ -64,6 +64,7 @@ static char g_web_name[64] = "TCPSER";
  * include what callers type into the BBS (even passwords). Without it the feed
  * carries direction + byte counts only. */
 static int g_web_traffic = 0;
+static int g_screen, g_demo;
 
 static int g_web_handlers = 0;
 static int g_web_sse = 0;
@@ -171,6 +172,7 @@ static void build_status_json(jbuf_t *b, int role) {
   jb_printf(b, ",\"access\":\"%s\"", role == OPERATOR ? "operator" : "viewer");
   jb_printf(b, ",\"now\":\"%s\",\"uptime_s\":%ld,\"listen_port\":%d,", ts, (long)(now - g_dash.start_time), g_dash.port);
 
+  jb_printf(b, "\"screen_enabled\":%s,", role == OPERATOR && g_screen ? "true" : "false");
   /* lines */
   jb_raw(b, "\"lines\":[");
   int first = 1;
@@ -181,6 +183,18 @@ static void build_status_json(jbuf_t *b, int role) {
     first = 0;
     jb_printf(b, "{\"id\":%d,\"device\":", i); jb_qstr(b, l->device);
     const modem_config *cfg = l->cfg;
+    jb_printf(b, ",\"receive_only\":%s,\"setup_ms\":", cfg->receive_only ? "true" : "false");
+    if(l->setup_ms >= 0) jb_printf(b, "%lld", l->setup_ms); else jb_raw(b, "null");
+    jb_raw(b, ",\"timeline\":[");
+    for(int j = 0; j < l->transitions; j++) {
+      const dash_transition *t = &l->timeline[j];
+      iso_time(t->when, ts, sizeof(ts));
+      jb_printf(b, "%s{\"time\":\"%s\",\"state\":\"%s\",\"previous_ms\":%lld,\"reason\":",
+                j ? "," : "", ts, dashboard_phase_name(t->phase), t->previous_ms);
+      jb_qstr(b, t->reason);
+      jb_raw(b, "}");
+    }
+    jb_raw(b, "]");
     int ready = dashboard_line_ready(l);
     int ip232 = cfg->dce_data.is_ip232;
     const char *link = ready ? "attached" : ip232 ? "waiting" : "reconnecting";
@@ -212,6 +226,12 @@ static void build_status_json(jbuf_t *b, int role) {
   /* counters */
   jb_printf(b, "\"stats\":{\"total_connections\":%lu,\"dropped\":%lu,\"blocked\":%lu,\"gate_pass\":%lu,\"gate_fail\":%lu,\"bytes_in\":%lu,\"bytes_out\":%lu},",
             g_dash.total_connections, g_dash.blocked, g_dash.blocked, g_dash.gate_pass, g_dash.gate_fail, g_dash.bytes_in, g_dash.bytes_out);
+
+  const dash_analytics *a = &g_dash.analytics;
+  jb_printf(b, "\"analytics\":{\"calls\":%u,\"unique\":%u,\"returning\":%u,\"average_s\":%u,\"longest_s\":%u,\"hours\":[",
+            a->calls, a->unique, a->returning, a->average, a->longest);
+  for(int h = 0; h < 24; h++) jb_printf(b, "%s%u", h ? "," : "", a->hours[h]);
+  jb_raw(b, "]},");
 
   /* history, newest first */
   jb_raw(b, "\"history\":[");
@@ -527,6 +547,36 @@ static int sse_slot_take(void) {
 }
 static void sse_slot_release(void) { pthread_mutex_lock(&g_web_handlers_mutex); if(g_web_sse > 0) g_web_sse--; pthread_mutex_unlock(&g_web_handlers_mutex); }
 
+static void send_screen(int fd, const char *path, int role) {
+  if(!g_screen || role != OPERATOR) { send_text(fd, 403, "Screen unavailable"); return; }
+  int id, end = 0;
+  if(sscanf(path, "/api/screen/%2d%n", &id, &end) != 1 || !end || path[end] ||
+     id < 0 || id >= DASH_MAX_LINES) { send_text(fd, 404, "No such line"); return; }
+  dashboard_lock();
+  const dash_line_t *l = &g_dash.lines[id];
+  int available = l->inited && l->connected && !l->outbound;
+  if(!available) {
+    int code = l->inited ? 204 : 404;
+    dashboard_unlock();
+    send_response(fd, code, NULL, "Cache-Control: no-store\r\n", NULL, 0);
+    return;
+  }
+  pet_screen s = l->screen;
+  long start = (long)l->call_start;
+  unsigned gen = l->call_gen;
+  dashboard_unlock();
+  jbuf_t b;
+  jb_init(&b);
+  jb_printf(&b, "{\"call_id\":\"%ld-%u\",\"x\":%d,\"y\":%d,\"lower\":%s,\"text\":",
+            start, gen, s.x, s.y, s.lower ? "true" : "false");
+  jb_b64(&b, s.text, PET_CELLS);
+  jb_raw(&b, ",\"attr\":");
+  jb_b64(&b, s.attr, PET_CELLS);
+  jb_raw(&b, "}");
+  send_json(fd, 200, &b);
+  jb_free(&b);
+}
+
 static void handle_request(int fd) {
   char buffer[8192];
   http_request_t request;
@@ -587,6 +637,14 @@ static void handle_request(int fd) {
     send_text(fd, 401, "Unauthorized"); close(fd); return;
   }
 
+  /* Only the dedicated demo process can switch the page to sample data.
+   * Do not cache this choice across restarts on the same origin. */
+  if(is_get && !strcmp(path, "/demo.js")) {
+    const web_asset_t *sample = g_demo ? find_asset(path) : NULL;
+    send_response(fd, 200, "application/javascript; charset=utf-8", "Cache-Control: no-store\r\n",
+                  sample ? (const char *)sample->data : "", sample ? (size_t)sample->len : 0);
+    close(fd); return;
+  }
   /* ---- static assets (no data inside; the page shows a lock panel if the API says 401) ---- */
   const web_asset_t *a = is_get ? find_asset(path) : NULL;
   if(a) {
@@ -601,6 +659,7 @@ static void handle_request(int fd) {
     close(fd); return;
   }
 
+  if(g_demo) { send_text(fd, 404, "Demo has no API"); close(fd); return; }
   /* Do not accept an existing cookie as proof that a freshly entered token is valid. */
   int login = is_post && strcmp(path, "/api/login") == 0;
   if(!role || (login && !header_role)) {
@@ -609,6 +668,9 @@ static void handle_request(int fd) {
     close(fd); return;
   }
 
+  if(is_get && !strncmp(path, "/api/screen/", 12)) {
+    send_screen(fd, path, role); close(fd); return;
+  }
   if(is_get && strcmp(path, "/api/status") == 0) {
     jbuf_t b; jb_init(&b); build_status_json(&b, role); send_json(fd, 200, &b); jb_free(&b); close(fd); return;
   }
@@ -764,6 +826,16 @@ static void *webserver_thread(void *arg) {
 /* ---------------------------------------------------------------------------
  * Public API
  * ------------------------------------------------------------------------- */
+void webserver_set_screen(int enabled) { g_screen = enabled; }
+int webserver_screen_enabled(void) { return g_screen; }
+
+int webserver_demo(int port) {
+  /* Do not read service settings, tokens or user files in the demo. */
+  g_demo = 1;
+  g_web_port = port;
+  return webserver_start();
+}
+
 void webserver_init(int port) {
   g_web_port = port;
 }
@@ -805,6 +877,10 @@ void webserver_read_env(void) {
   int loopback = (ntohl(addr.s_addr) >> 24) == 127;
   if(!loopback && !g_web_token[0]) {
     fprintf(stderr, "  tcpser: a non-loopback --web-bind requires TCPSER_DASH_TOKEN. Use 127.0.0.1 for local access.\n");
+    exit(2);
+  }
+  if(g_screen && (!loopback || !g_web_token[0])) {
+    fprintf(stderr, "  tcpser: --web-screen requires a loopback web listener and TCPSER_DASH_TOKEN\n");
     exit(2);
   }
   if(g_web_traffic && (!loopback || !g_web_token[0])) {

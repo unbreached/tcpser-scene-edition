@@ -25,8 +25,13 @@ One `key = value` per line. `#` starts a comment, values may be quoted, flags
 take `yes`/`no`. Everything before the first `[line]` section is global; each
 `[line]` is one modem and must contain `device = /dev/...` or `ip232 = PORT`.
 Per-line settings (speed, init string, gate, screens, watchdog, session
-limit) carry over to the next `[line]` unless changed, exactly as the
+limit and receive-only policy) carry over to the next `[line]` unless changed, exactly as the
 command-line flags propagate to later `-d`/`-v`.
+
+Use `receive-only = yes` on a line to refuse outbound dialing. To allow
+dialing on a subsequent line set `receive-only = no` there. The optional
+`web-screen = yes` is global and needs a loopback console and an operator
+token. See [1.6.0](RELEASE-1.6.0.md) for what the preview can display.
 
 `tcpser help config` prints this template:
 
@@ -53,6 +58,7 @@ log-level   = 4
 # web console on localhost (put nginx + TLS in front to expose it)
 #web        = 8080
 #web-bind   = 127.0.0.1
+#web-screen = yes  # private BBS output, requires TCPSER_DASH_TOKEN
 #name       = My BBS
 
 # notifications
@@ -62,6 +68,7 @@ log-level   = 4
 device        = /dev/ttyUSB0
 speed         = 2400
 #init         = &C0&K3
+#receive-only = yes  # reject all outbound ATD commands
 backspace-gate = yes
 #password     = env:TCPSER_GATE_PASSWORD
 gate-timeout  = 20
@@ -200,6 +207,8 @@ speed  = 38400
 | Option | Config key | Description |
 |--------|------------|-------------|
 | `-p`, `--listen PORT[:MODEMS]` | `listen` | TCP listen port (default 6400, all modems). Repeatable; `-p 23:0,1 -p 64128:2` routes ports to specific lines. |
+| `--receive-only` | `receive-only` | Reject ATD and redial with ERROR on this line. Incompatible with outbound --direct. Inherited by subsequent lines. |
+| `--allow-dial` | `allow-dial` | Permit dialling again after --receive-only. Equivalent to receive-only = no. |
 | `--listen-bind ADDR` | `listen-bind` | IPv4 address for all caller ports (default `0.0.0.0`). Use `127.0.0.1` for local testing. Also `TCPSER_LISTEN_BIND`. |
 | `-n`, `--phonebook NUM=HOST:PORT` | `phonebook` | Phone book entry for `ATD<number>`, e.g. `-n 5551212=bbs.example.com:23`. Repeatable. |
 | `-D`, `--direct HOST:PORT` | `direct` | Direct connection to `HOST:PORT` (`:` alone = receiver mode). |
@@ -258,6 +267,8 @@ speed  = 38400
 | `--web-token TOKEN` | `web-token` | Require a web console token (1–127 letters, digits, `-`, `_`, `.`). Prefer the environment variable because command-line tokens are visible in `ps`. Also `TCPSER_DASH_TOKEN`. |
 | `--web-view-token TOKEN` | `web-view-token` | Separate token for read-only access to console metadata and metrics. Requires a distinct operator token. Prefer the environment. Also `TCPSER_DASH_VIEW_TOKEN`. |
 | `--web-host NAME[,NAME]` | `web-host` | Host names the web console answers to when no token is set (comma separated). Without a token it otherwise accepts only an IP address or `localhost` in the `Host` header, which stops DNS-rebinding attacks from web pages. Also `TCPSER_DASH_HOST`. |
+| `--web-screen` | `web-screen` | Show BBS output for incoming calls in the operator console. Requires loopback and an operator token. Echoed data can be private. |
+| `--no-web-screen` | `no-web-screen` | Disable the screen preview. Equivalent to web-screen = no. |
 | `--web-traffic` | `web-traffic` | Include session content in the web traffic feed. Requires a token and a loopback web listener. BBS logins may be visible. Also `TCPSER_DASH_TRAFFIC`. |
 | `--no-web-traffic` | `no-web-traffic` | Disable web payload previews. In a config file, `web-traffic = no` does the same. |
 | `--name NAME` | `name` | BBS name shown in the web console header. Also `TCPSER_DASH_NAME`. |

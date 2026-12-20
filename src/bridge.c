@@ -1311,7 +1311,7 @@ static void handle_serial_lost(modem_config *cfg) {
   if(cfg->conn_type != MDM_CONN_NONE) {
     /* The caller's BBS just vanished under them: drop the call cleanly. */
     LOG(LOG_WARN, "Serial port lost during a call — hanging up the caller");
-    mdm_disconnect(cfg, TRUE);
+    mdm_disconnect(cfg, TRUE, "serial port lost");
   }
   serial_reconnect(&cfg->dce_data);
   dashboard_set_serial_fd(cfg->dce_data.fd);
@@ -1329,7 +1329,7 @@ static void dtr_dropped(modem_config *cfg) {
       mdm_send_response(MDM_RESP_OK, cfg);
     }
   } else {
-    mdm_disconnect(cfg, FALSE);
+    mdm_disconnect(cfg, FALSE, "DTR dropped");
     if(cfg->dtr_mode == 3) mdm_reset_profile(cfg);   /* &D3 */
   }
 }
@@ -1621,7 +1621,7 @@ void *bridge_task(void *arg) {
         LOG(LOG_INFO, "Max session time reached (%d min), disconnecting",
             cfg->max_session_minutes);
         dashboard_note("line %d: session limit (%d min) reached, caller disconnected", cfg->idx, cfg->max_session_minutes);
-        mdm_disconnect(cfg, FALSE);
+        mdm_disconnect(cfg, FALSE, "session limit");
       }
     }
     /* A DTR drop inside the post-connect grace period was ignored (the BBS
@@ -1670,7 +1670,7 @@ void *bridge_task(void *arg) {
           }
           if(abort_call || !cfg->dial_pending) {
             LOG(LOG_INFO, "Call attempt aborted from the keyboard");
-            mdm_disconnect(cfg, FALSE);      /* cancels the dial, back on hook */
+            mdm_disconnect(cfg, FALSE, "dial cancelled");      /* cancels the dial, back on hook */
             mdm_send_response(MDM_RESP_NO_CARRIER, cfg);
           }
         } else {
@@ -1721,7 +1721,7 @@ void *bridge_task(void *arg) {
                * ever end the call, and the caller would talk to nobody. */
               if(cfg->dce_data.is_ip232 && cfg->conn_type != MDM_CONN_NONE) {
                 LOG(LOG_INFO, "ip232 emulator disconnected during a call: hanging up the caller");
-                mdm_disconnect(cfg, TRUE);
+                mdm_disconnect(cfg, TRUE, "emulator detached");
               }
               break;
             case MSG_SER_LOST:
@@ -1760,10 +1760,10 @@ void *bridge_task(void *arg) {
             } else if(cfg->direct_conn == TRUE) {
               // what should we do here...
               LOG(LOG_ERROR, "Direct Connection Link broken, disconnecting and awaiting new direct connection");
-              mdm_disconnect(cfg, TRUE);
+              mdm_disconnect(cfg, TRUE, "remote hangup");
               writePipe(cfg->cp[1][1], MSG_NOTIFY);
             } else {
-              mdm_disconnect(cfg, FALSE);
+              mdm_disconnect(cfg, FALSE, "remote hangup");
               writePipe(cfg->cp[1][1], MSG_NOTIFY);
             }
             break;
@@ -1782,15 +1782,15 @@ void *bridge_task(void *arg) {
           case MSG_CALL_HANGUP:
             if(cfg->hangup_gen != cfg->line_data.gen) break;
             LOG(LOG_INFO, "Dashboard hangup requested");
-            mdm_disconnect(cfg, TRUE);
+            mdm_disconnect(cfg, TRUE, "operator hangup");
             break;
           case MSG_STOP:
             stopping = 1;
-            mdm_disconnect(cfg, TRUE);
+            mdm_disconnect(cfg, TRUE, "shutdown");
             break;
           case MSG_RESET:         // dashboard: soft reset (AT&F equivalent)
             LOG(LOG_INFO, "Dashboard reset requested");
-            mdm_disconnect(cfg, TRUE);
+            mdm_disconnect(cfg, TRUE, "modem reset");
             /* Reset modem emulation state only — preserve pipes, serial fd, etc. */
             cfg->is_cmd_mode = TRUE;
             cfg->is_off_hook = FALSE;
