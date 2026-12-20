@@ -87,7 +87,10 @@ enum {
   S_REG_INACTIVITY_TIME = 30
 };
 
+#define MAX_PORTS 8
 typedef struct modem_config {
+  int listen_ports[MAX_PORTS];   /* routes configured before workers start */
+  int listen_count;
 
   // master configuration information
   int mp[2][2];
@@ -184,7 +187,7 @@ typedef struct modem_config {
   // thread owns the caller socket: nobody else closes it (see line_abort).
   _Atomic int gate_pending;
   _Atomic int gate_abort;       // we cancelled it (hangup/shutdown): no strike for the caller
-  _Atomic int gate_trusted;     // allowlisted caller: skip banner and gate
+  _Atomic int gate_trusted;     // allowlisted caller: skip blocks and rate limits
   _Atomic int gate_result;      // TRUE = passed
   _Atomic int gate_baud;        // baud menu choice (index), -1 = none
   // Outgoing call in progress (dial thread). dial_gen invalidates a cancelled
@@ -195,6 +198,8 @@ typedef struct modem_config {
   int dial_fd;
   int dial_why;                 // IP_ERR_* when dial_fd < 0
   _Atomic unsigned disc_gen;    // line generation the reader thread saw close
+  _Atomic unsigned hangup_gen;  // call targeted by the web console or TUI
+  _Atomic int drained;          // bridge finished shutdown accounting
   time_t dtr_recheck_at;        // DTR dropped inside the post-connect grace: look again then
   char last_peer[64];           // peer of the current/last call (survives the disconnect)
   mdm_profile profile;                   // restored by ATZ / AT&F (see mdm_save_profile)
@@ -209,6 +214,7 @@ int get_new_cts_state(modem_config *cfg, int up);
 int get_new_dsr_state(modem_config *cfg, int up);
 int get_new_dcd_state(modem_config *cfg, int up);
 int mdm_set_control_lines(modem_config *cfg);
+void mdm_carrier_up(modem_config *cfg, int direction);
 void mdm_write_char(modem_config *cfg, unsigned char data);
 int  mdm_write(modem_config *cfg, unsigned char *data, int len);
 void mdm_send_response(int msg, modem_config *cfg);

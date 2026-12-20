@@ -26,7 +26,7 @@ const opt_desc OPTS[] = {
   { LO_CONFIG, "config", OPT_ARG, "FILE", G_GENERAL,
     "read options from FILE (see tcpser help config)",
     "Read options from a config file (`key = value`, one per line, `[line]` sections for each modem; "
-    "`tcpser help config` prints a template). Flags given on the command line are applied after the file.", NULL, 0 },
+    "`tcpser help config` prints a template). Place overrides after `--config FILE`.", NULL, 0 },
   { 'h', "help", OPT_FLAG, NULL, G_GENERAL, "this help", "Help. `tcpser help config` prints a config template, `help markdown` / `help man` the option tables.", NULL, 0 },
   { 'V', "version", OPT_FLAG, NULL, G_GENERAL, "print version and exit", "Print the version and exit.", NULL, 0 },
 
@@ -48,6 +48,8 @@ const opt_desc OPTS[] = {
 
   { 'p', "listen", OPT_ARG, "PORT[:MODEMS]", G_NET, "TCP listen port [6400, all modems]",
     "TCP listen port (default 6400, all modems). Repeatable; `-p 23:0,1 -p 64128:2` routes ports to specific lines.", NULL, 0 },
+  { LO_LISTEN_BIND, "listen-bind", OPT_ARG, "ADDR", G_NET, "caller bind address [0.0.0.0]",
+    "IPv4 address for all caller ports (default `0.0.0.0`). Use `127.0.0.1` for local testing.", "TCPSER_LISTEN_BIND", 0 },
   { 'n', "phonebook", OPT_ARG, "NUM=HOST:PORT", G_NET, "phone book entry for ATD<NUM>",
     "Phone book entry for `ATD<number>`, e.g. `-n 5551212=bbs.example.com:23`. Repeatable.", NULL, 0 },
   { 'D', "direct", OPT_ARG, "HOST:PORT", G_NET, "direct connection (: alone = receiver)",
@@ -56,7 +58,7 @@ const opt_desc OPTS[] = {
   { 'x', "backspace-gate", OPT_FLAG, NULL, G_GATE, "require BACKSPACE x2 before the modem rings",
     "Require BACKSPACE twice before the modem rings (bots never send it).", NULL, 1 },
   { 'k', "password", OPT_ARG, "PASSWORD", G_GATE, "require a password (env:VAR reads $VAR)",
-    "Require a password before the modem rings. `-k env:VAR` reads it from the environment so it never shows in `ps`.", NULL, 1 },
+    "Require a password before the modem rings (1–63 printable ASCII characters, case insensitive). `-k env:VAR` reads it from the environment so it never shows in `ps`.", NULL, 1 },
   { LO_NO_GATE, "no-gate", OPT_FLAG, NULL, G_GATE, "no gate on this line (after a gated line)",
     "No gate on this line. A further `-d`/`-v` line inherits the gate of the line before it; this switches it off again. In a config file, `backspace-gate = no` does the same.", NULL, 1 },
   { 'W', "gate-timeout", OPT_ARG, "SECONDS", G_GATE, "gate timeout [20, max 300]",
@@ -99,13 +101,17 @@ const opt_desc OPTS[] = {
   { 'H', "web", OPT_ARG, "PORT", G_MON, "web console + /metrics on PORT (127.0.0.1)",
     "Web console and Prometheus `/metrics` on `PORT`. Binds `127.0.0.1` unless `--web-bind` says otherwise.", NULL, 0 },
   { LO_WEB_BIND, "web-bind", OPT_ARG, "ADDR", G_MON, "web console bind address [127.0.0.1]",
-    "Bind address of the web console (default `127.0.0.1`; expose only behind nginx + TLS).", "TCPSER_DASH_BIND", 0 },
-  { LO_WEB_TOKEN, "web-token", OPT_ARG, "TOKEN", G_MON, "require ?token= on the web console",
-    "Require `?token=TOKEN` once to sign in to the web console (letters, digits, `-`, `_`, `.`). Prefer the environment variable: a token on the command line is visible in `ps`.", "TCPSER_DASH_TOKEN", 0 },
+    "IPv4 address of the web console (default `127.0.0.1`). Non-loopback addresses require a token. Use a TLS proxy for remote access.", "TCPSER_DASH_BIND", 0 },
+  { LO_WEB_TOKEN, "web-token", OPT_ARG, "TOKEN", G_MON, "require a token to sign in to the web console",
+    "Require a web console token (1–127 letters, digits, `-`, `_`, `.`). Prefer the environment variable because command-line tokens are visible in `ps`.", "TCPSER_DASH_TOKEN", 0 },
+  { LO_WEB_VIEW_TOKEN, "web-view-token", OPT_ARG, "TOKEN", G_MON, "optional read-only token (prefer the environment)",
+    "Separate token for read-only access to console metadata and metrics. Requires a distinct operator token. Prefer the environment.", "TCPSER_DASH_VIEW_TOKEN", 0 },
   { LO_WEB_HOST, "web-host", OPT_ARG, "NAME[,NAME]", G_MON, "host names the web console answers to without a token",
     "Host names the web console answers to when no token is set (comma separated). Without a token it otherwise accepts only an IP address or `localhost` in the `Host` header, which stops DNS-rebinding attacks from web pages.", "TCPSER_DASH_HOST", 0 },
   { LO_WEB_TRAFFIC, "web-traffic", OPT_FLAG, NULL, G_MON, "include payload bytes in the web traffic feed",
-    "Include payload content in the web traffic feed (callers' keystrokes; keep it behind a token).", "TCPSER_DASH_TRAFFIC", 0 },
+    "Include session content in the web traffic feed. Requires a token and a loopback web listener. BBS logins may be visible.", "TCPSER_DASH_TRAFFIC", 0 },
+  { LO_NO_WEB_TRAFFIC, "no-web-traffic", OPT_FLAG, NULL, G_MON, "hide payload bytes, including when TCPSER_DASH_TRAFFIC is set",
+    "Disable web payload previews. In a config file, `web-traffic = no` does the same.", NULL, 0 },
   { LO_NAME, "name", OPT_ARG, "NAME", G_MON, "BBS name shown in the web console", "BBS name shown in the web console header.", "TCPSER_DASH_NAME", 0 },
   { 'e', "webhook", OPT_ARG, "URL", G_MON, "webhook (Discord/Slack/ntfy/JSON POST; repeatable)",
     "Webhook URL for connection events (Discord, Slack, ntfy or plain JSON POST). Repeatable, up to 8.", NULL, 0 },
@@ -115,9 +121,9 @@ const opt_desc OPTS[] = {
     "Draw the terminal dashboard with ASCII glyphs even in a UTF-8 locale.", "TCPSER_TUI_ASCII", 0 },
 
   { LO_BLOCKLIST, "blocklist", OPT_ARG, "FILE", G_FILES, "persistent IP blocklist [./tcpser.blocklist]",
-    "Persistent IP blocklist (default `tcpser.blocklist` in the working directory).", "TCPSER_BLOCKLIST", 0 },
+    "Absolute path to the persistent IP blocklist (default `tcpser.blocklist` in the working directory).", "TCPSER_BLOCKLIST", 0 },
   { LO_ALLOWLIST, "allowlist", OPT_ARG, "FILE", G_FILES, "IPs never blocked or rate limited",
-    "Allowlist of IPs that are never blocked or rate limited; they still pass the gate like everyone else (default `tcpser.allowlist` in the working directory).", "TCPSER_ALLOWLIST", 0 },
+    "Absolute path to the list of IPs exempt from blocks and rate limits. They still pass the gate (default `tcpser.allowlist` in the working directory).", "TCPSER_ALLOWLIST", 0 },
   { LO_IP232_BIND, "ip232-bind", OPT_ARG, "ADDR", G_FILES, "bind address of the -v listener [127.0.0.1]",
     "Bind address of the `-v` (ip232) listener (default `127.0.0.1`).", "TCPSER_IP232_BIND", 0 },
   { 'Z', "analyze", OPT_FLAG, NULL, G_FILES, "RS232 analyzer (diagnose wiring; needs -d)",
@@ -179,13 +185,15 @@ void opt_print_help(FILE *out, const char *prog) {
     "  Usage: %s -d DEVICE [options]        real serial port\n"
     "         %s -v PORT   [options]        ip232 over TCP (VICE)\n"
     "         %s --config FILE [overrides]  everything from a file\n"
+    "         %s                           check the default config and exit\n"
+    "         %s doctor [same options]      also probe local ports and device access\n"
     "         %s check [same options]       validate and print the configuration\n"
     "         %s help config|markdown|man   config template / option tables\n"
     "\n"
     "  QUICK START\n"
     "    %s -d /dev/ttyUSB0 -s 2400 -p 6400 -x\n"
     "    (serial @2400 baud, listen on TCP 6400, BACKSPACE-x2 bot gate)\n",
-    VERSION, EDITION, prog, prog, prog, prog, prog, prog);
+    VERSION, EDITION, prog, prog, prog, prog, prog, prog, prog, prog);
   const char *group = NULL;
   for(int i = 0; i < OPTS_COUNT; i++) {
     const opt_desc *o = &OPTS[i];
@@ -278,10 +286,11 @@ void opt_print_config_template(FILE *out) {
     "# Everything before the first [line] section is global. Each [line] section\n"
     "# is one modem and needs `device = /dev/...` or `ip232 = PORT`; settings in\n"
     "# a [line] apply to that line and carry over to the next one unless changed.\n"
-    "# Command-line flags are applied after this file and override it.\n"
+    "# Put command-line overrides after --config FILE.\n"
     "# Secrets: use `password = env:VAR` and the environment for web-token.\n"
     "\n"
     "listen      = 6400\n"
+    "#listen-bind = 127.0.0.1  # local callers only\n"
     "log-level   = 4\n"
     "#log-file   = /var/log/tcpser/tcpser.log\n"
     "#connlog    = /var/log/tcpser/connections.csv\n"
@@ -351,7 +360,9 @@ static int emit(char **argv, int *argc, int cap, const kv_t *kv, const char *pat
     if(is_true(kv->val)) { if(push(argv, argc, cap, key)) return cfg_error(path, kv->lineno, "too many settings%s", ""); }
     else if(is_false(kv->val)) {
       /* "no" must be able to undo what a [line] inherits from the one before */
-      if(kv->o->id == 'x' && push(argv, argc, cap, "--no-gate")) return cfg_error(path, kv->lineno, "too many settings%s", "");
+      const char *disable = kv->o->id == 'x' ? "--no-gate" :
+                            kv->o->id == LO_WEB_TRAFFIC ? "--no-web-traffic" : NULL;
+      if(disable && push(argv, argc, cap, disable)) return cfg_error(path, kv->lineno, "too many settings%s", "");
     }
     else return cfg_error(path, kv->lineno, "flag expects yes/no, got '%s'", kv->val);
   }

@@ -24,20 +24,9 @@
 static char g_webhook_urls[MAX_WEBHOOKS][512];
 static int  g_webhook_count = 0;
 
-/* Mask the middle of a URL so logs don't leak an embedded token. */
-static void mask_url(const char *url, char *out, size_t outsz) {
-  size_t n = strlen(url);
-  if(n <= 24) {
-    snprintf(out, outsz, "%.8s...", url);
-  } else {
-    snprintf(out, outsz, "%.16s...%.6s", url, url + n - 6);
-  }
-}
-
 int webhook_count(void) { return g_webhook_count; }
 
 void webhook_init(const char *url) {
-  char masked[64];
   if(!url || !url[0]) return;
   if(g_webhook_count >= MAX_WEBHOOKS) {
     LOG(LOG_WARN, "Too many webhook targets (max %d), ignoring extra", MAX_WEBHOOKS);
@@ -45,8 +34,7 @@ void webhook_init(const char *url) {
   }
   safe_strncpy(g_webhook_urls[g_webhook_count], url, sizeof(g_webhook_urls[0]));
   g_webhook_count++;
-  mask_url(url, masked, sizeof(masked));
-  LOG(LOG_INFO, "Webhook target #%d configured: %s", g_webhook_count, masked);
+  LOG(LOG_INFO, "Webhook target #%d configured", g_webhook_count);
 }
 
 /* Escape a string for use inside a curl config double-quoted value. */
@@ -73,6 +61,8 @@ static void fire_one(const char *url, const char *payload) {
   if(!curl) { LOG(LOG_WARN, "webhook: curl not found in /usr/bin, /bin, /usr/local/bin or /opt/homebrew/bin"); return; }
   if(pipe(p) != 0) return;
 
+  set_cloexec(p[0]); set_cloexec(p[1]);
+
   /* posix_spawn, not fork(): forking a multithreaded process and then calling
    * anything that may take a lock (setenv, stdio, the logger) can deadlock
    * the child before exec (audit STAB-M7). All child-side setup is expressed
@@ -96,7 +86,7 @@ static void fire_one(const char *url, const char *payload) {
   }
   /* Payload is not secret (event + IP), so -d on argv is fine; the URL is
    * supplied via the -K - config read from stdin and never appears in ps. */
-  char *const argv[] = { "curl", "-s", "-K", "-", "-X", "POST",
+  char *const argv[] = { "curl", "-q", "-g", "-s", "-K", "-", "-X", "POST",
                          "-H", "Content-Type: application/json",
                          "-d", (char *)payload, "--max-time", "10", NULL };
   int rc = posix_spawn(&pid, curl, &fa, NULL, argv, env ? env : environ);

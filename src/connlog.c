@@ -4,8 +4,8 @@
 #include <pthread.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <unistd.h>
-#include <sys/stat.h>
 #include "connlog.h"
 #include "util.h"
 
@@ -18,10 +18,11 @@ static pthread_mutex_t g_log_mutex = PTHREAD_MUTEX_INITIALIZER;
 static FILE *connlog_open(void) {
   /* create with 0600 directly: fopen() + chmod() left a moment in which the
    * new file had the umask's (usually world-readable) mode */
-  int fd = open(g_logpath, O_WRONLY | O_CREAT | O_APPEND, S_IRUSR | S_IWUSR);
+  int fd = open(g_logpath, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
   if(fd < 0) return NULL;
-  set_cloexec(fd);
-  (void)fchmod(fd, S_IRUSR | S_IWUSR);   /* tighten a file made by an older version */
+  struct stat st;
+  if(fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); errno = EINVAL; return NULL; }
+  if(fchmod(fd, S_IRUSR | S_IWUSR) != 0) { close(fd); return NULL; }
   FILE *f = fdopen(fd, "a");
   if(!f) close(fd);
   return f;
@@ -32,19 +33,15 @@ void connlog_set_path(const char *path) {
 }
 const char *connlog_get_path(void) { return g_logpath[0] ? g_logpath : NULL; }
 
-void connlog_init(const char *path) {
-  FILE *f;
-  if(!path || !path[0]) return;
-  safe_strncpy(g_logpath, path, sizeof(g_logpath));
-
-  /* Write header if file is new/empty */
-  f = connlog_open();
-  if(f) {
-    if(ftell(f) == 0) {
-      fprintf(f, "timestamp,ip,result,duration,bytes_in,bytes_out\n");
-    }
-    fclose(f);
-  }
+int connlog_init(void) {
+  FILE *f = connlog_open();
+  if(!f) return -1;
+  /* An append stream can start with position zero even for an existing file. */
+  struct stat st;
+  int failed = fstat(fileno(f), &st) != 0;
+  if(!failed && st.st_size == 0)
+    failed = fprintf(f, "timestamp,ip,result,duration,bytes_in,bytes_out\n") < 0;
+  return fclose(f) == 0 && !failed ? 0 : -1;
 }
 
 static void write_entry(const char *ip, const char *result, int duration,

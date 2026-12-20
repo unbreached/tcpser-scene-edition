@@ -6,7 +6,6 @@
 #include <stdio.h>
 #include "modem_core.h"
 
-#define MAX_PORTS 8
 
 typedef struct {
   char addr[64];         /* bind address:port (e.g., ":23", "127.0.0.1:6400") */

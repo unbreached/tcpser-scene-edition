@@ -8,12 +8,22 @@
 #define DASH_MAX_LINES     16    /* modem lines tracked individually */
 #define DASH_EVENTS        16    /* system events ring (web "Events" panel) */
 
+typedef enum {
+  DASH_IDLE, DASH_GATING, DASH_RINGING, DASH_DIALING, DASH_CONNECTED, DASH_PHASES
+} dash_phase_t;
+
 /* One modem line (one -d/-v) as the dashboards see it. */
 typedef struct {
   int    inited;
   char   device[64];
   int    speed;
-  int    connected;             /* caller online on this line */
+  int    connected;             /* true only after carrier */
+  dash_phase_t phase;
+  const char *reason;           /* static string from the modem transition */
+  int    outbound, caller_port;
+  int    dcd;                   /* commanded output, including &C0 and inversion */
+  time_t call_start;            /* stable identity across gate, ring and answer */
+  unsigned call_gen;
   char   peer_ip[64];
   time_t session_start;
   unsigned long bytes_in;       /* this session */
@@ -121,7 +131,11 @@ void dashboard_unlock(void);
 void dashboard_event(int type, unsigned char *data, int len);
 /* per-line state (idx = modem_config.idx) */
 void dashboard_line_init(int idx, const char *device, int speed, void *cfg);
-void dashboard_line_state(int idx, int connected, const char *peer_ip);
+void dashboard_line_phase(int idx, dash_phase_t phase, const char *reason);
+void dashboard_line_dcd(int idx, int dcd);
+const char *dashboard_phase_name(dash_phase_t phase);
+int dashboard_line_ready(const dash_line_t *l);
+int dashboard_line_has_call(const dash_line_t *l);
 void dashboard_line_bytes(int idx, long *in, long *out);
 void dashboard_line_closed(int idx);          /* records the history entry */
 void dashboard_line_dtr(int idx, int dtr);

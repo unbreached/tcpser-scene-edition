@@ -39,6 +39,10 @@ BINDIR = $(PREFIX)/bin
 MANDIR = $(PREFIX)/share/man/man1
 DATADIR = $(PREFIX)/share/tcpser
 DESTDIR ?=
+# Only these shipped templates belong to the installer. A sysop may keep
+# other PETSCII files next to them, or edit the installed copies in place.
+TEMPLATES = accessgranted.seq backspace.seq busy.seq prelogin.seq \
+            com.tcpser.bbs.plist tcpser.service tcpser.conf
 
 all:	tcpser
 
@@ -56,16 +60,17 @@ install: tcpser
 	install -d $(DESTDIR)$(MANDIR)
 	install -m 644 man/tcpser.1 $(DESTDIR)$(MANDIR)/tcpser.1
 	install -d $(DESTDIR)$(DATADIR)
-	install -m 644 data/*.seq $(DESTDIR)$(DATADIR)/
-	@# never overwrite files the operator may have edited (a re-install used to
-	@# replace a live blocklist and an edited config with the shipped ones)
-	@if [ -e $(DESTDIR)$(DATADIR)/tcpser.blocklist ]; then echo "keeping existing $(DESTDIR)$(DATADIR)/tcpser.blocklist"; \
-	  else install -m 644 data/tcpser.blocklist $(DESTDIR)$(DATADIR)/tcpser.blocklist; fi
-	install -m 644 data/com.tcpser.bbs.plist $(DESTDIR)$(DATADIR)/
-	install -m 644 data/tcpser.service $(DESTDIR)$(DATADIR)/
-	@if [ -e $(DESTDIR)$(DATADIR)/tcpser.conf ]; then echo "keeping existing $(DESTDIR)$(DATADIR)/tcpser.conf (new template: tcpser.conf.new)"; \
-	  install -m 644 data/tcpser.conf $(DESTDIR)$(DATADIR)/tcpser.conf.new; \
-	  else install -m 644 data/tcpser.conf $(DESTDIR)$(DATADIR)/; fi
+	@set -e; for name in $(TEMPLATES) tcpser.blocklist; do \
+	  dst="$(DESTDIR)$(DATADIR)/$$name"; \
+	  if [ -e "$$dst" ] || [ -L "$$dst" ]; then \
+	    echo "keeping existing $$dst"; \
+	    if [ "$$name" != tcpser.blocklist ] && [ -f "$$dst" ] && [ ! -L "$$dst" ] && ! cmp -s "data/$$name" "$$dst"; then \
+	      echo "new template: $$dst.new"; \
+	      [ ! -L "$$dst.new" ] && [ ! -d "$$dst.new" ] || exit 1; \
+	      install -m 644 "data/$$name" "$$dst.new"; \
+	    fi; \
+	  else install -m 644 "data/$$name" "$$dst"; fi; \
+	done
 	@echo ""
 	@echo "Installed tcpser to $(DESTDIR)$(BINDIR)/tcpser"
 	@echo "Data files installed to $(DESTDIR)$(DATADIR)/"
@@ -74,7 +79,7 @@ install: tcpser
 	@echo "  tcpser -d /dev/ttyUSB0 -s 2400 -p 6400 -x -P $(DATADIR)/prelogin.seq"
 	@echo ""
 	@echo "Config file + service (Linux):"
-	@echo "  sudo install -d /etc/tcpser && sudo cp $(DATADIR)/tcpser.conf /etc/tcpser/"
+	@echo "  sudo install -d /etc/tcpser && sudo cp -n $(DATADIR)/tcpser.conf /etc/tcpser/"
 	@echo "  edit /etc/tcpser/tcpser.conf, then: tcpser check --config /etc/tcpser/tcpser.conf"
 	@echo "  sudo cp $(DATADIR)/tcpser.service /etc/systemd/system/ && sudo systemctl enable --now tcpser"
 	@echo "macOS:  sudo cp $(DATADIR)/com.tcpser.bbs.plist /Library/LaunchDaemons/  (edit paths first)"
@@ -84,8 +89,13 @@ install: tcpser
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/tcpser
 	rm -f $(DESTDIR)$(MANDIR)/tcpser.1
-	rm -f $(DESTDIR)$(DATADIR)/*.seq $(DESTDIR)$(DATADIR)/com.tcpser.bbs.plist \
-	      $(DESTDIR)$(DATADIR)/tcpser.service $(DESTDIR)$(DATADIR)/tcpser.conf
+	@set -e; for name in $(TEMPLATES); do \
+	  for dst in "$(DESTDIR)$(DATADIR)/$$name" "$(DESTDIR)$(DATADIR)/$$name.new"; do \
+	    if [ -f "$$dst" ] && [ ! -L "$$dst" ] && cmp -s "data/$$name" "$$dst"; then \
+	      rm -f "$$dst"; \
+	    fi; \
+	  done; \
+	done
 	-rmdir $(DESTDIR)$(DATADIR) 2>/dev/null || echo "left $(DESTDIR)$(DATADIR) (contains operator data)"
 
 depend:

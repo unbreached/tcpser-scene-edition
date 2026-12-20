@@ -457,3 +457,31 @@
   SCREENS:  nothing is sent after a -G access-granted file any more. Two
             line ends used to follow it, and they scrolled a full-screen
             picture up by two rows
+1.5.0
+  STARTUP   Automatic preflight on every launch, before opening logs or
+            listeners. Plain tcpser checks the default config and exits.
+            tcpser doctor also probes port availability and device access.
+  MODEM     Distinguish gating, ringing, dialing and online calls. Start
+            duration and CSV CONNECTED on answer. Show per-line routes,
+            gate settings, attached devices and commanded DCD. Report
+            the connected address for outbound calls.
+  ACCESS    F12 revokes the browser session on the server. Sessions expire
+            after eight hours. Optional TCPSER_DASH_VIEW_TOKEN grants
+            read-only access to metadata and metrics.
+  SECURITY  Remote console binds require a token. Web payload previews
+            require both loopback and a token. Use web-traffic = no to
+            override the environment. Gate input bypasses traffic traces.
+  CONFIG    --listen-bind sets the caller address. The default is still
+            0.0.0.0. Invalid modem routes, ip232 endpoints, credentials and
+            explicit list paths fail early. Run tcpser check before upgrade.
+  CONSOLE   Sign in from the page. Mobile layouts, keyboard and touch
+            confirmation, stale-call protection.
+  RELIABILITY
+            Fixed headless stats and CSV, history order, inherited auto-answer
+            and reconnecting halfway through an ip232 escape.
+  INSTALL   Keep customized PETSCII screens and config across upgrades and
+            removal. Updated templates land alongside edited files as .new.
+  SHUTDOWN  Wait for modem accounting with a bounded deadline. No busy
+            file writes on the accept thread, even with zero hold time.
+  TEST      28 integration tests, optional Chrome test and staged install test.
+            Upgrade details in docs/RELEASE-1.5.0.md.

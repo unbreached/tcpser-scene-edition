@@ -6,7 +6,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStartPre=/usr/local/bin/tcpser check --config /etc/tcpser/tcpser.conf
+# tcpser validates the complete configuration before starting.
 ExecStart=/usr/local/bin/tcpser --config /etc/tcpser/tcpser.conf
 ExecReload=/bin/kill -HUP $MAINPID
 Environment=TCPSER_BLOCKLIST=/var/lib/tcpser/tcpser.blocklist
@@ -17,6 +17,7 @@ KillSignal=SIGTERM
 TimeoutStopSec=30
 Restart=always
 RestartSec=5
+RestartPreventExitStatus=2
 User=tcpser
 Group=tcpser
 SupplementaryGroups=dialout

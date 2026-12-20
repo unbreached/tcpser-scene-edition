@@ -202,21 +202,19 @@ int allowlist_add(const char *ip) {
 /* Rewrite the file without the address (temp file + rename, so a crash never
  * leaves half a list). Everything else in the file is kept as it was. */
 int allowlist_remove(const char *ip) {
-  if(!is_ipv4(ip)) return 1;
+  if(!is_ipv4(ip)) return -1;
   int rc = 1;
   pthread_mutex_lock(&g_allow_mutex);
   const char *path = allowlist_path();
-  char tmp[600]; snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+  char tmp[600]; snprintf(tmp, sizeof(tmp), "%s.tmp.XXXXXX", path);
   FILE *in = fopen(path, "r");
   if(in) {
     struct stat st; mode_t mode = 0600;
     if(fstat(fileno(in), &st) == 0) mode = st.st_mode & 0777;
-    /* a leftover or planted name (even a symlink) is removed, then the file
-     * must be created by us: never write through somebody else's link */
-    unlink(tmp);
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    int fd = mkstemp(tmp);
+    set_cloexec(fd);
     FILE *out = fd >= 0 ? fdopen(fd, "w") : NULL;
-    if(!out) { if(fd >= 0) close(fd); rc = -2; }
+    if(!out) { if(fd >= 0) { close(fd); unlink(tmp); } rc = -2; }
     else {
       char line[256], key[256];
       while(fgets(line, sizeof(line), in)) {
@@ -227,13 +225,13 @@ int allowlist_remove(const char *ip) {
         if(strcmp(key, ip) == 0) { rc = 0; continue; }
         fputs(line, out);
       }
-      int bad = ferror(out) | fchmod(fileno(out), mode);
+      int bad = ferror(in) | ferror(out) | fchmod(fileno(out), mode);
       if(fclose(out) != 0) bad = 1;
       if(bad || rc != 0) { unlink(tmp); if(bad) rc = -2; }
       else if(rename(tmp, path) != 0) { unlink(tmp); rc = -2; }
     }
     fclose(in);
-  }
+  } else if(errno != ENOENT) rc = -2;
   allowlist_invalidate();
   pthread_mutex_unlock(&g_allow_mutex);
   return rc;
@@ -285,21 +283,18 @@ static ip_block_t* find_or_alloc_ip(const char *ip);
 static void blocklist_append_ip(const char *ip) {
   if(!ip || !ip[0]) return;
 
-  int wfd = open(blocklist_path(), O_WRONLY | O_CREAT | O_APPEND, 0644);
-  if(wfd < 0) return;
-  set_cloexec(wfd);
+  int wfd = open(blocklist_path(), O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+  if(wfd < 0) { ELOG(LOG_ERROR, "Cannot append to the blocklist"); return; }
   if(flock(wfd, LOCK_EX) != 0) {
     close(wfd);
     return;
   }
-  FILE *f = fdopen(wfd, "a");
-  if(!f) {
-    close(wfd);
-    return;
-  }
-  fprintf(f, "%s\n", ip);
-  fflush(f);
-  fclose(f); /* also closes wfd */
+  char line[INET_ADDRSTRLEN + 2], last = '\n';
+  off_t size = lseek(wfd, 0, SEEK_END);
+  if(size > 0 && pread(wfd, &last, 1, size - 1) != 1) last = 0;
+  int n = snprintf(line, sizeof(line), "%s%s\n", last == '\n' ? "" : "\n", ip);
+  if(write(wfd, line, (size_t)n) != n) ELOG(LOG_ERROR, "Cannot persist blocked address");
+  close(wfd);
 }
 
 static void blocklist_load_if_needed(void) {
@@ -321,6 +316,8 @@ static void blocklist_load_if_needed(void) {
   if(g_blocklist_mtime != 0 && st.st_mtime == g_blocklist_mtime) {
     return;
   }
+  FILE *f = fopen(blocklist_path(), "r");
+  if(!f) { ELOG(LOG_ERROR, "Cannot reload blocklist"); return; }
   g_blocklist_mtime = st.st_mtime;
 
   /* Authoritative reload: clear permanent flags before re-reading file. */
@@ -329,9 +326,6 @@ static void blocklist_load_if_needed(void) {
       g_blocks[i].permanent = FALSE;
     }
   }
-
-  FILE *f = fopen(blocklist_path(), "r");
-  if(!f) return;
 
   char line[256];
   int skipped = 0;
@@ -720,7 +714,10 @@ static int gate_read(gate_ctx *g, long long deadline_ms, unsigned char *out) {
     if(rc == 0) continue;
 
     unsigned char in[256];
-    int n = ip_read(g->fd, in, sizeof(in));
+    /* Password input must never enter hex traces or either traffic view.
+     * Keep the whole pre-connect read private, including split guesses. */
+    int n = g->cfg->gate_mode == 2 ? (int)recv(g->fd, in, sizeof(in), 0)
+                                   : ip_read(g->fd, in, sizeof(in));
     if(n == 0) return -2;                    /* peer closed */
     if(n < 0) {
       if(errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
@@ -1059,6 +1056,7 @@ int accept_connection(modem_config *cfg) {
   cfg->gate_abort = FALSE;
   cfg->gate_baud = -1;
   cfg->gate_pending = TRUE;
+  dashboard_line_phase(cfg->idx, DASH_GATING, "pre-connect");
   spawn_thread((void *)gate_thread, (void *)g, "GATE");
   LOG_EXIT();
   return 0;
@@ -1080,11 +1078,13 @@ static void gate_finish(modem_config *cfg) {
   if(cfg->gate_abort || cfg->gate_result == GATE_GONE) {
     /* we cancelled it (operator hangup, shutdown), or the caller left during
      * the baud menu: no strike */
+    dashboard_line_phase(cfg->idx, DASH_IDLE, "gate cancelled");
     LOG(LOG_INFO, "Pre-connect phase ended for %s before the call was put through", peer);
     line_disconnect(&cfg->line_data);
     return;
   }
   if(cfg->gate_result != GATE_PASS) {
+    dashboard_line_phase(cfg->idx, DASH_IDLE, "gate failed");
     dashboard_stat_gate(0, peer);
     connlog_event(peer, CONNLOG_GATE_FAIL);
     webhook_notify("GATE_FAIL", peer);
@@ -1096,8 +1096,7 @@ static void gate_finish(modem_config *cfg) {
 
   // 3) Gate passed: run optional external hook (non-blocking)
   dashboard_stat_gate(1, peer);
-  connlog_event(peer, CONNLOG_CONNECTED);
-  dashboard_line_state(cfg->idx, 1, peer);
+  connlog_event(peer, CONNLOG_GATE_PASS);
   run_gate_success_script(cfg);
 
   /* On-connect caller baud selection (-b): apply the caller's choice. */
@@ -1111,13 +1110,13 @@ static void gate_finish(modem_config *cfg) {
   cfg->incoming_answer_deadline = mono_now() + wait;
   LOG(LOG_INFO, "Gate passed for %s; waiting for local answer (%ds)", peer, wait);
 
-  /* Set grace period NOW so DTR drops during RING phase are ignored */
-  cfg->conn_established = mono_now();
+  /* Before answer there is no carrier. DTR drops already ignore idle lines. */
 
   if(cfg->direct_conn == TRUE) {
-    cfg->conn_type = MDM_CONN_INCOMING;
+    mdm_carrier_up(cfg, MDM_CONN_INCOMING);
     mdm_off_hook(cfg);
   } else {
+    dashboard_line_phase(cfg->idx, DASH_RINGING, "waiting for answer");
     cfg->rings = 0;
     mdm_send_ring(cfg);
   }
@@ -1222,6 +1221,7 @@ void *ctrl_thread(void *arg) {
 
   LOG_ENTER();
   status = dce_get_control_lines(&cfg->dce_data);
+  if(status >= 0) dashboard_line_dtr(cfg->idx, !!(status & DCE_CL_DTR));
   for(;;) {
     if(status < 0) {
       /* Serial status unavailable: the USB adapter vanished or the port is
@@ -1354,7 +1354,7 @@ static void no_answer(modem_config *cfg, int *consecutive_no_answer) {
     mdm_set_control_lines(cfg);
     *consecutive_no_answer = 0;
   }
-  dashboard_line_state(cfg->idx, 0, NULL);
+  dashboard_line_phase(cfg->idx, DASH_IDLE, "answer timeout");
   connlog_event(cfg->line_data.peer_ip, CONNLOG_NO_ANSWER);
   line_disconnect(&cfg->line_data);
 }
@@ -1370,6 +1370,7 @@ void *bridge_task(void *arg) {
   unsigned char buf[256];
   int rc = 0;
 
+  int stopping = 0;
   int last_conn_type;
   int last_cmd_mode = cfg->is_cmd_mode;
 
@@ -1424,18 +1425,20 @@ void *bridge_task(void *arg) {
        cfg->direct_conn_num[0] != ':') {
         // we have a direct number to connect to.
       snprintf(cfg->dialno, sizeof(cfg->dialno), "%s", cfg->direct_conn_num);
+      dashboard_line_phase(cfg->idx, DASH_DIALING, "direct dial");
       if(0 != line_connect(&cfg->line_data, cfg->dialno)) {
         LOG(LOG_FATAL, "Cannot connect to Direct line address!");
         // probably should exit...
         exit(-1);
       } else {
-        snprintf(cfg->last_peer, sizeof(cfg->last_peer), "%.*s", (int)sizeof(cfg->last_peer) - 1, cfg->dialno);
-        cfg->conn_type = MDM_CONN_OUTGOING;
+        mdm_carrier_up(cfg, MDM_CONN_OUTGOING);
+        mdm_set_control_lines(cfg);
       }
     }
   }
   cfg->allow_transmit = TRUE;
   for(;;) {
+    if(stopping && !cfg->gate_pending) { cfg->drained = 1; break; }
     if(last_conn_type != cfg->conn_type) {
       LOG(LOG_ALL, "Connection status change, handling");
       writePipe(cfg->cp[1][1], MSG_NOTIFY);
@@ -1771,12 +1774,18 @@ void *bridge_task(void *arg) {
       LOG(LOG_DEBUG, "Data available on incoming IPC pipe");
       res = readPipe(cfg->mp[1][0], buf, sizeof(buf));
       for(int i = 0; i < res; i++) {
+        if(stopping) break;
         switch (buf[i]) {
           case MSG_CALLING:       // accept connection.
             accept_connection(cfg);
             break;
-          case MSG_HANGUP:        // dashboard: force hangup
+          case MSG_CALL_HANGUP:
+            if(cfg->hangup_gen != cfg->line_data.gen) break;
             LOG(LOG_INFO, "Dashboard hangup requested");
+            mdm_disconnect(cfg, TRUE);
+            break;
+          case MSG_STOP:
+            stopping = 1;
             mdm_disconnect(cfg, TRUE);
             break;
           case MSG_RESET:         // dashboard: soft reset (AT&F equivalent)

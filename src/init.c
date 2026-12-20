@@ -14,16 +14,24 @@
 #include "util.h"
 #include "serial.h"
 #include "secure_script.h"
+#include "secure_paths.h"
 #include "options.h"
 #include <getopt.h>
 #include <sys/stat.h>
 #include <errno.h>
 #include <ctype.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
 
 /* Exit codes: 0 ok, 1 runtime, 2 usage/config error. */
 #define EXIT_USAGE 2
 
 static int g_check_mode = 0;      /* `tcpser check ...`: validate, print, exit 0; no files are created */
+
+static int g_doctor;
+#define ARGV_CAP 1024
+static const char *config_files[ARGV_CAP];
+static int file_count;
 
 int busy_hold_seconds = 8;
 
@@ -59,6 +67,29 @@ static int opt_int(const char *name, int flag, const char *s) {
   return (int)v;
 }
 
+static const char *bind_address(const char *name, int flag, const char *addr) {
+  struct in_addr parsed;
+  if(!strcmp(addr, "localhost")) return "127.0.0.1";
+  if(inet_pton(AF_INET, addr, &parsed) != 1)
+    usage_error(name, "%s expects an IPv4 address, got '%s'", optname(flag), addr);
+  return addr;
+}
+
+/* Resolve after all flags so --ip232-bind works on either side of -v.
+ * The startup summary and the listener use the same validated endpoint. */
+static void resolve_ip232(const char *name, dce_config *dce) {
+  char *colon = strchr(dce->tty, ':');
+  const char *addr = getenv("TCPSER_IP232_BIND");
+  if(!addr) addr = "127.0.0.1";
+  if(colon) { *colon = 0; addr = dce->tty; }
+  addr = bind_address(name, 'v', addr);
+  int port = opt_int(name, 'v', colon ? colon + 1 : dce->tty);
+  if(port < 1 || port > 65535) usage_error(name, "-v port must be 1..65535");
+  char spec[32];
+  snprintf(spec, sizeof(spec), "%s:%d", addr, port);
+  safe_strncpy(dce->tty, spec, sizeof(dce->tty));
+}
+
 /* Clamp with a visible warning (previously a LOG_WARN nobody saw at startup). */
 static int opt_clamp(int flag, int v, int lo, int hi) {
   if(v < lo) { fprintf(stderr, "  Warning: %s %d is below the minimum, using %d\n", optname(flag), v, lo); return lo; }
@@ -82,14 +113,19 @@ static void opt_readable(const char *name, int flag, const char *path, int allow
 /* A file we will create/append: its directory must exist and be writable
  * (or the file itself, if it exists). Used in check mode instead of opening. */
 static void opt_writable(const char *name, int flag, const char *path) {
-  if(access(path, F_OK) == 0) {
+  struct stat st;
+  if(!path[0] || path[strlen(path) - 1] == '/' || (stat(path, &st) == 0 && S_ISDIR(st.st_mode)))
+    usage_error(name, "%s requires a file path", optname(flag));
+  if((flag == 'Y' || flag == 'O') && lstat(path, &st) == 0 && !S_ISREG(st.st_mode))
+    usage_error(name, "%s expects a regular file, not a symlink or device", optname(flag));
+  if(flag != 'Y' && access(path, F_OK) == 0) {
     if(access(path, W_OK) != 0) usage_error(name, "%s %s is not writable: %s", optname(flag), path, strerror(errno));
     return;
   }
   char dir[512]; safe_strncpy(dir, path, sizeof(dir));
   char *sl = strrchr(dir, '/');
   if(sl) { if(sl == dir) sl[1] = 0; else *sl = 0; } else safe_strncpy(dir, ".", sizeof(dir));
-  if(access(dir, W_OK) != 0) usage_error(name, "%s %s: cannot create it in %s: %s", optname(flag), path, dir, strerror(errno));
+  if(access(dir, W_OK | X_OK) != 0) usage_error(name, "%s %s: cannot create it in %s: %s", optname(flag), path, dir, strerror(errno));
 }
 
 void print_help(char* name) {
@@ -100,8 +136,9 @@ void print_help(char* name) {
 void print_config_summary(FILE *out, modem_config cfg[], int modem_count, port_config ports[], int port_count) {
   int i;
   fprintf(out, "\n");
-  fprintf(out, "  TCPSER %s - %s%s\n", VERSION, EDITION, g_check_mode ? "   (check: configuration is valid)" : "");
+  fprintf(out, "  TCPSER %s - %s%s\n", VERSION, EDITION, g_check_mode ? "   (check: configuration is valid)" : "   (preflight passed)");
   fprintf(out, "  ====================================\n");
+  for(int n = 0; n < file_count; n++) fprintf(out, "  Config:  %s\n", config_files[n]);
   fprintf(out, "  Ports:   %d configured\n", port_count);
   for(i = 0; i < port_count; i++) {
     fprintf(out, "    %s -> modems", ports[i].addr);
@@ -111,11 +148,11 @@ void print_config_summary(FILE *out, modem_config cfg[], int modem_count, port_c
   fprintf(out, "  Modems:  %d\n", modem_count);
   for(i = 0; i < modem_count; i++) {
     const char *gate = cfg[i].gate_mode == 1 ? "BACKSPACE x2" : cfg[i].gate_mode == 2 ? "password" : "no gate";
-    fprintf(out, "    #%d: %s%s @ %d baud%s%s, %s", i,
-            cfg[i].dce_data.is_ip232 ? "ip232 :" : "", cfg[i].dce_data.tty,
-            cfg[i].dce_data.port_speed,
-            cfg[i].line_speed != cfg[i].dce_data.port_speed ? " (CONNECT says " : "",
-            cfg[i].line_speed != cfg[i].dce_data.port_speed ? ")" : "", gate);
+    fprintf(out, "    #%d: %s%s @ %d baud", i,
+            cfg[i].dce_data.is_ip232 ? "ip232 " : "", cfg[i].dce_data.tty,
+            cfg[i].dce_data.port_speed);
+    if(cfg[i].line_speed != cfg[i].dce_data.port_speed) fprintf(out, " (CONNECT says %d)", cfg[i].line_speed);
+    fprintf(out, ", %s", gate);
     if(cfg[i].direct_conn) fprintf(out, " [direct %s]", cfg[i].direct_conn_num);
     if(cfg[i].cur_line[0]) fprintf(out, ", init AT%s", cfg[i].cur_line);
     if(cfg[i].invert_dcd) fprintf(out, ", DCD inverted");
@@ -143,8 +180,10 @@ void print_config_summary(FILE *out, modem_config cfg[], int modem_count, port_c
     const char *lf = log_get_filename();
     if(lf) fprintf(out, "  Log:     %s (level %d)\n", lf, log_get_level());
     if(webhook_count() > 0) fprintf(out, "  Webhook: %d target%s\n", webhook_count(), webhook_count() == 1 ? "" : "s");
-    if(webserver_get_port() > 0)
-      fprintf(out, "  Web:     http://%s:%d/%s\n", webserver_get_bind(), webserver_get_port(), webserver_has_token() ? "  (token required)" : "");
+    if(webserver_get_port() > 0) {
+      fprintf(out, "  Web:     http://%s:%d/%s\n", webserver_get_bind(), webserver_get_port(), webserver_has_token() ? "  (token required)" : "  (no token)");
+      fprintf(out, "  Traffic: %s\n", webserver_traffic_enabled() ? "web payload previews ON (may include BBS passwords)" : "web metadata only");
+    }
     const char *bl = getenv("TCPSER_BLOCKLIST");
     fprintf(out, "  Blocks:  %s\n", bl && bl[0] ? bl : "tcpser.blocklist (working directory)");
     if(log_get_trace_flags() & TRACE_MONITOR) fprintf(out, "  TUI:     -M terminal dashboard\n");
@@ -167,18 +206,16 @@ static int subcommand(int argc, char **argv) {
     exit(0);
   }
   if(!strcmp(w, "version")) { printf("TCPSER %s - %s\n", VERSION, EDITION); exit(0); }
-  if(!strcmp(w, "check")) {
+  if(!strcmp(w, "check") || !strcmp(w, "doctor")) {
+    g_doctor = !strcmp(w, "doctor");
     g_check_mode = 1;
-    FILE *dn = fopen("/dev/null", "w");        /* no INFO lines between the user and the verdict */
-    if(dn) log_set_file(dn);
     return 1;
   }
-  usage_error(argv[0], "unknown command '%s' (commands: check, help, version; or start with -d/-v/--config)", w);
+  usage_error(argv[0], "unknown command '%s' (commands: check, doctor, help, version; or start with -d/-v/--config)", w);
 }
 
 /* Expand --config FILE (anywhere, repeatable) into the equivalent long options,
  * keeping everything else in order, so one parser validates both sources. */
-#define ARGV_CAP 1024
 static int expand_config(int argc, char **argv, char **out) {
   int n = 0;
   out[n++] = argv[0];
@@ -189,6 +226,8 @@ static int expand_config(int argc, char **argv, char **out) {
       file = argv[++i];
     } else if(!strncmp(argv[i], "--config=", 9)) file = argv[i] + 9;
     if(file) {
+      if(file_count == ARGV_CAP) usage_error(argv[0], "too many config files");
+      config_files[file_count++] = file;
       n = opt_load_config(file, out, n, ARGV_CAP, argv[0]);
       if(n < 0) exit(EXIT_USAGE);
       continue;
@@ -198,6 +237,75 @@ static int expand_config(int argc, char **argv, char **out) {
   }
   out[n] = NULL;
   return n;
+}
+
+/* Only check-only invocations discover a file. Never start a listener or
+ * run hooks because a config happened to be present in the current directory. */
+static const char *default_config(const char *prog) {
+  const char *override = getenv("TCPSER_CONFIG");
+  const char *files[] = { "./tcpser.conf", "/etc/tcpser/tcpser.conf",
+                          "/usr/local/etc/tcpser/tcpser.conf", NULL };
+  for(int i = 0; files[i]; i++) {
+    const char *path = override && *override ? override : files[i];
+    struct stat st;
+    if(stat(path, &st) == 0) {
+      if(!S_ISREG(st.st_mode)) usage_error(prog, "%s is not a regular config file", path);
+      return path;
+    }
+    if(errno != ENOENT || path == override) usage_error(prog, "%s: %s", path, strerror(errno));
+  }
+  return NULL;
+}
+
+typedef struct {
+  struct sockaddr_in address;
+  char label[32];
+} endpoint;
+
+static void add_endpoint(const char *prog, endpoint *list, int *n,
+                         const char *role, int index, const char *spec) {
+  endpoint *e = &list[(*n)++];
+  char ip[16];
+  int port;
+  if(sscanf(spec, "%15[0-9.]:%d", ip, &port) != 2 || inet_pton(AF_INET, ip, &e->address.sin_addr) != 1)
+    usage_error(prog, "invalid %s endpoint", role);
+  e->address.sin_family = AF_INET;
+  e->address.sin_port = htons(port);
+  snprintf(e->label, sizeof(e->label), "%s #%d", role, index);
+  for(endpoint *other = list; other < e; other++) {
+    struct sockaddr_in *a = &other->address, *b = &e->address;
+    if(a->sin_port == b->sin_port && (!a->sin_addr.s_addr || !b->sin_addr.s_addr ||
+                                      a->sin_addr.s_addr == b->sin_addr.s_addr))
+      usage_error(prog, "port %d overlaps between %s and %s", port, other->label, e->label);
+  }
+}
+
+/* Only doctor binds temporary sockets. No listen(), no serial opens and
+ * no data sent. Startup still has to handle a port becoming busy later. */
+static int doctor(endpoint *list, int count, modem_config *cfg, int lines) {
+  int failed = 0;
+  for(int i = 0; i < count; i++) {
+    struct sockaddr_in *a = &list[i].address;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    int ok = fd >= 0 && bind(fd, (struct sockaddr *)a, sizeof(*a)) == 0;
+    int err = errno;
+    if(fd >= 0) close(fd);
+    printf("  %-12s %s:%d  %s\n", list[i].label, inet_ntoa(a->sin_addr),
+           ntohs(a->sin_port), ok ? "available" : strerror(err));
+    if(!ok) failed++;
+  }
+  for(int i = 0; i < lines; i++) {
+    if(cfg[i].dce_data.is_ip232) continue;
+    const char *path = cfg[i].dce_data.tty;
+    struct stat st;
+    const char *error = NULL;
+    if(stat(path, &st) != 0 || access(path, R_OK | W_OK) != 0) error = strerror(errno);
+    else if(!S_ISCHR(st.st_mode)) error = "not a character device";
+    printf("  Serial #%d    %s  %s\n", i, path, error ? error : "read/write access");
+    if(error) failed++;
+  }
+  printf("  Doctor: %d issue(s) found\n", failed);
+  return failed ? 1 : 0;
 }
 
 int init(int argc,
@@ -231,10 +339,24 @@ int init(int argc,
     int skip = subcommand(argc, argv);
     if(skip) { argv[skip] = argv[0]; argv += skip; argc -= skip; }
   }
+  char *defaults[] = { argv[0], "--config", NULL, NULL };
+  if(argc == 1) {
+    defaults[2] = (char *)default_config(argv[0]);
+    if(!defaults[2]) {
+      if(g_check_mode) usage_error(argv[0], "no default config found. Specify --config FILE or set TCPSER_CONFIG");
+      fprintf(stdout, "  No default tcpser.conf found. Use --config FILE or set TCPSER_CONFIG.\n");
+      print_help(argv[0]);
+    }
+    g_check_mode = 1;
+    argc = 3;
+    argv = defaults;
+  }
+  int requested_log_level = log_get_level();
   static char *xargv[ARGV_CAP + 1];
   argc = expand_config(argc, argv, xargv);
   argv = xargv;
-  int had_args = argc > 1;
+  const char *password_vars[ARGV_CAP];
+  int password_count = 0;
 
   while(opt>-1 && i < max_modem) {
     opt = getopt_long(argc, argv, opt_short_string(), opt_long_options(), NULL);
@@ -242,12 +364,19 @@ int init(int argc,
       case ':':
         usage_error(argv[0], "%s requires an argument", optopt ? optname(optopt) : argv[optind - 1]);
         break;
-      case LO_WEB_BIND: case LO_WEB_TOKEN: case LO_NAME: case LO_IP232_BIND: case LO_WEB_HOST:
-      case LO_BLOCKLIST: case LO_ALLOWLIST: case LO_PHOSPHOR:
-        setenv(opt_by_id(opt)->env, optarg, 1);
+      case LO_WEB_BIND: case LO_WEB_TOKEN: case LO_WEB_VIEW_TOKEN: case LO_NAME: case LO_IP232_BIND: case LO_WEB_HOST:
+      case LO_BLOCKLIST: case LO_ALLOWLIST: case LO_PHOSPHOR: case LO_LISTEN_BIND:
+        if((opt == LO_WEB_TOKEN || opt == LO_WEB_VIEW_TOKEN) && !optarg[0]) usage_error(argv[0], "%s cannot be empty", optname(opt));
+        if(setenv(opt_by_id(opt)->env, optarg, 1) != 0)
+          usage_error(argv[0], "cannot apply %s: %s", optname(opt), strerror(errno));
+        break;
+      case LO_NO_WEB_TRAFFIC:
+        if(unsetenv("TCPSER_DASH_TRAFFIC") != 0)
+          usage_error(argv[0], "cannot apply %s: %s", optname(opt), strerror(errno));
         break;
       case LO_WEB_TRAFFIC: case LO_ASCII:
-        setenv(opt_by_id(opt)->env, "1", 1);
+        if(setenv(opt_by_id(opt)->env, "1", 1) != 0)
+          usage_error(argv[0], "cannot apply %s: %s", optname(opt), strerror(errno));
         break;
       case LO_CONFIG:
         /* consumed by expand_config(); only reachable as "--config" with no file */
@@ -343,29 +472,25 @@ int init(int argc,
         cfg[i].gate_mode = 0;
         cfg[i].gate_password[0] = 0;
         break;
-      case 'k':
+      case 'k': {
         cfg[i].gate_mode = 2; // password
         /* "-k env:VARNAME" reads the password from environment variable VARNAME
          * so the secret never appears in the process table (ps). A literal
          * "-k password" still works for convenience but is visible in ps. */
+        const char *password = optarg;
         if(strncmp(optarg, "env:", 4) == 0) {
-          const char *v = getenv(optarg + 4);
-          if(v && v[0]) {
-            safe_strncpy(cfg[i].gate_password, v, sizeof(cfg[i].gate_password));
-          } else {
+          password = getenv(optarg + 4);
+          password_vars[password_count++] = optarg + 4;
+          if(!password || !password[0])
             usage_error(argv[0], "-k env:%s: that environment variable is unset or empty", optarg + 4);
-          }
-        } else {
-          /* -k "" used to enable the password gate with a password nobody can
-           * type (the gate requires a non-empty entry): every caller locked out,
-           * silently. */
-          if(optarg[0] == 0)
-            usage_error(argv[0], "-k requires a non-empty password (or -k env:VAR)");
-          if(strlen(optarg) >= sizeof(cfg[i].gate_password))
-            usage_error(argv[0], "-k password is too long (max %zu characters)", sizeof(cfg[i].gate_password) - 1);
-          safe_strncpy(cfg[i].gate_password, optarg, sizeof(cfg[i].gate_password));
         }
+        if(!password[0] || strlen(password) >= sizeof(cfg[i].gate_password))
+          usage_error(argv[0], "-k requires 1..%zu characters", sizeof(cfg[i].gate_password) - 1);
+        for(const unsigned char *p = (const unsigned char *)password; *p; p++)
+          if(*p < 0x20 || *p > 0x7e) usage_error(argv[0], "-k accepts only printable ASCII characters");
+        safe_strncpy(cfg[i].gate_password, password, sizeof(cfg[i].gate_password));
         break;
+      }
       case 'W':
         cfg[i].gate_timeout = opt_clamp(opt, opt_int(argv[0], opt, optarg), 1, 300);
         break;
@@ -376,8 +501,8 @@ int init(int argc,
         cfg[i].watchdog_timeout = opt_clamp(opt, opt_int(argv[0], opt, optarg), 0, 600);
         break;
       case 'O':
-        if(g_check_mode) { opt_writable(argv[0], opt, optarg); connlog_set_path(optarg); }
-        else connlog_init(optarg);
+        if(!optarg[0] || strlen(optarg) >= 256) usage_error(argv[0], "-O requires a path of 1..255 bytes");
+        connlog_set_path(optarg);
         break;
       case LO_BUSY_HOLD:
         busy_hold_seconds = opt_clamp(opt, opt_int(argv[0], opt, optarg), 0, 60);
@@ -389,11 +514,14 @@ int init(int argc,
         cfg[i].max_session_minutes = opt_clamp(opt, opt_int(argv[0], opt, optarg), 0, 7 * 24 * 60);
         break;
       case 'e':
+        if(strlen(optarg) >= 512 || strpbrk(optarg, "\r\n"))
+          usage_error(argv[0], "-e expects a single URL of at most 511 bytes");
         if(strncmp(optarg, "http://", 7) != 0 && strncmp(optarg, "https://", 8) != 0)
           usage_error(argv[0], "-e expects an http:// or https:// webhook URL");
         webhook_init(optarg);
         break;
       case 'Y':
+        if(!optarg[0] || strlen(optarg) >= 512) usage_error(argv[0], "-Y requires a path of 1..511 bytes");
         dashboard_set_stats_path(optarg);
         break;
       case 'H':
@@ -460,19 +588,20 @@ int init(int argc,
           pc->port = port_num;
           pc->socket = -1;
           pc->modem_count = 0;
-          snprintf(pc->addr, sizeof(pc->addr), ":%d", port_num);
-          snprintf(pc->name, sizeof(pc->name), "port%d", port_num);
 
           /* Parse modem list (if specified) */
           if(colon) {
-            char *modem_list = colon + 1;
-            char *modem_tok = strtok(modem_list, ",");
-            while(modem_tok && pc->modem_count < 16) {
-              int modem_idx = atoi(modem_tok);
-              if(modem_idx >= 0) {  /* Just check non-negative, validate count later */
-                pc->modem_list[pc->modem_count++] = modem_idx;
-              }
-              modem_tok = strtok(NULL, ",");
+            char *item = colon + 1;
+            for(;;) {
+              char *next = strchr(item, ',');
+              if(next) *next = 0;
+              if(pc->modem_count >= max_modem)
+                usage_error(argv[0], "-p %d: too many modem indices", port_num);
+              int idx = opt_int(argv[0], 'p', item);
+              if(idx < 0) usage_error(argv[0], "-p %d: negative modem index", port_num);
+              pc->modem_list[pc->modem_count++] = idx;
+              if(!next) break;
+              item = next + 1;
             }
           }
           (*port_count)++;
@@ -489,21 +618,11 @@ int init(int argc,
         }
         break;
       case 'l':
-        log_set_level(opt_clamp(opt, opt_int(argv[0], opt, optarg), 0, LOG_TRACE));
+        requested_log_level = opt_clamp(opt, opt_int(argv[0], opt, optarg), 0, LOG_TRACE);
         break;
       case 'L':
-        if(g_check_mode) { opt_writable(argv[0], opt, optarg); log_set_filename_only(optarg); break; }
-        {
-          FILE *lf = fopen(optarg, "a");
-          if(lf) {
-            log_set_file(lf);
-            /* Save name for SIGHUP log rotation */
-            extern void log_set_file_by_name(const char *, FILE *);
-            log_set_file_by_name(optarg, lf);
-          } else {
-            usage_error(argv[0], "-L could not open log file %s: %s", optarg, strerror(errno));
-          }
-        }
+        if(!optarg[0] || strlen(optarg) >= 256) usage_error(argv[0], "-L requires a path of 1..255 bytes");
+        log_set_filename_only(optarg);
         break;
       case 's':
         {
@@ -534,6 +653,8 @@ int init(int argc,
             cfg[i].line_speed = cfg[i - 1].line_speed;
             cfg[i].dce_data.is_ip232 = FALSE;
             safe_strncpy(cfg[i].cur_line, cfg[i - 1].cur_line, sizeof(cfg[i].cur_line));
+            cfg[i].cur_line_idx = cfg[i - 1].cur_line_idx;
+            cfg[i].incoming_answer_timeout = cfg[i - 1].incoming_answer_timeout;
             safe_strncpy(cfg[i].local_connect, cfg[i - 1].local_connect, sizeof(cfg[i].local_connect));
             safe_strncpy(cfg[i].remote_connect, cfg[i - 1].remote_connect, sizeof(cfg[i].remote_connect));
             safe_strncpy(cfg[i].local_answer, cfg[i - 1].local_answer, sizeof(cfg[i].local_answer));
@@ -561,6 +682,8 @@ int init(int argc,
             usage_error(argv[0], "too many lines: at most %d -d/-v lines are supported", max_modem);
           }
         }
+        if(!optarg[0] || strlen(optarg) >= sizeof(cfg[i].dce_data.tty))
+          usage_error(argv[0], "%s: empty or too long", optname(opt));
         safe_strncpy(cfg[i].dce_data.tty, optarg, sizeof(cfg[i].dce_data.tty));
         LOG(LOG_ALL, "Setting TTY to %s", optarg);
         cfg[i].dce_data.is_ip232 = ('v' == opt);
@@ -596,10 +719,6 @@ int init(int argc,
   if (tty_set) {
     if (i < max_modem)
       i++;
-  } else if (!had_args) {
-    /* Bare invocation (no arguments at all): treat like -h — show the help
-     * cleanly and exit 0, instead of printing a scary FATAL error first. */
-    print_help(argv[0]);              /* does not return (exit 0) */
   } else {
     /* Arguments were given but none selected a serial device. Give a precise,
      * friendly error pointing at the fix — not a giant help dump after a FATAL. */
@@ -613,52 +732,95 @@ int init(int argc,
 
   LOG(LOG_DEBUG, "Read configuration for %i serial port(s)", i);
 
-  /* Configure ports: set default if none specified, assign modems */
+  if(optind < argc) usage_error(argv[0], "unexpected positional argument after options");
+  for(j = 0; j < i; j++) {
+    if(cfg[j].dce_data.is_ip232) resolve_ip232(argv[0], &cfg[j].dce_data);
+  }
+  if(analyzer_mode && *analyzer_mode && cfg[0].dce_data.is_ip232)
+    usage_error(argv[0], "-Z requires a serial device (-d)");
+
+  const char *listen_addr = getenv("TCPSER_LISTEN_BIND");
+  listen_addr = bind_address(argv[0], LO_LISTEN_BIND, listen_addr ? listen_addr : "0.0.0.0");
   if(*port_count == 0) {
-    /* No -p flags specified, use default port 6400 with all modems */
-    ports[0].port = 6400;
-    ports[0].socket = -1;
-    snprintf(ports[0].addr, sizeof(ports[0].addr), ":6400");
-    snprintf(ports[0].name, sizeof(ports[0].name), "port6400");
-    ports[0].modem_count = i;
-    for(j = 0; j < i; j++) ports[0].modem_list[j] = j;
+    ports[0] = (port_config){ .port = 6400, .socket = -1 };
     *port_count = 1;
-  } else {
-    /* Validate modem indices and assign unassigned modems to ports */
-    for(j = 0; j < *port_count; j++) {
-      if(ports[j].modem_count == 0) {
-        /* This port has no specific modem assignments, give it all modems */
-        ports[j].modem_count = i;
-        for(int k = 0; k < i; k++) ports[j].modem_list[k] = k;
-      } else {
-        /* Validate specified modem indices */
-        int valid_count = 0;
-        for(int k = 0; k < ports[j].modem_count; k++) {
-          if(ports[j].modem_list[k] < i) {
-            ports[j].modem_list[valid_count++] = ports[j].modem_list[k];
-          } else {
-            fprintf(stderr, "Warning: Port %d references non-existent modem %d (only %d modems configured)\n",
-                    ports[j].port, ports[j].modem_list[k], i);
-          }
-        }
-        ports[j].modem_count = valid_count;
-        if(valid_count == 0) {
-          /* No valid modems, give it all modems as fallback */
-          fprintf(stderr, "Warning: Port %d has no valid modems, assigning all modems\n", ports[j].port);
-          ports[j].modem_count = i;
-          for(int k = 0; k < i; k++) ports[j].modem_list[k] = k;
-        }
-      }
+  }
+  for(j = 0; j < *port_count; j++) {
+    port_config *pc = &ports[j];
+    snprintf(pc->addr, sizeof(pc->addr), "%s:%d", listen_addr, pc->port);
+    snprintf(pc->name, sizeof(pc->name), "port%d", pc->port);
+    for(int k = 0; k < j; k++)
+      if(ports[k].port == pc->port) usage_error(argv[0], "duplicate listen port %d", pc->port);
+    /* Only an omitted list means "all modems". A typo must never widen it. */
+    if(pc->modem_count == 0) {
+      pc->modem_count = i;
+      for(int k = 0; k < i; k++) pc->modem_list[k] = k;
     }
+    for(int k = 0; k < pc->modem_count; k++) {
+      if(pc->modem_list[k] >= i)
+        usage_error(argv[0], "-p %d: modem %d does not exist (valid range 0..%d)", pc->port, pc->modem_list[k], i - 1);
+      modem_config *line = &cfg[pc->modem_list[k]];
+      if(!line->listen_count || line->listen_ports[line->listen_count - 1] != pc->port)
+        line->listen_ports[line->listen_count++] = pc->port;
+    }
+  }
+
+  /* The list reader accepts absolute paths. Reject bad overrides here
+   * instead of silently using the working directory's lists. */
+  const int file_opts[] = { LO_BLOCKLIST, LO_ALLOWLIST };
+  for(int n = 0; n < 2; n++) {
+    const opt_desc *o = opt_by_id(file_opts[n]);
+    const char *path = getenv(o->env);
+    char resolved[MAX_SAFE_PATH];
+    if(!path) continue;
+    if(validate_file_path(path, resolved, sizeof(resolved)) != 0)
+      usage_error(argv[0], "--%s requires a valid absolute file path", o->name);
+    struct stat st;
+    if(stat(resolved, &st) == 0 || errno != ENOENT) opt_readable(argv[0], o->id, resolved, FALSE);
   }
 
   /* TCPSER_DASH_* may have been set by --web-bind etc. after -H */
   if(webserver_get_port() > 0) webserver_read_env();
 
-  if(g_check_mode) {
-    print_config_summary(stdout, cfg, i, ports, *port_count);
-    exit(0);
+  /* Workers inherit the process environment. Remove credentials only
+   * after every line has had a chance to reference the same variable. */
+  unsetenv("TCPSER_DASH_TOKEN");
+  unsetenv("TCPSER_DASH_VIEW_TOKEN");
+  for(int n = 0; n < password_count; n++) unsetenv(password_vars[n]);
+
+  /* One validation path for check, doctor and launch. Only the effective
+   * files are checked, so a later override cannot leave stray output behind. */
+  const char *logfile = log_get_filename(), *csv = connlog_get_path(), *stats = dashboard_get_stats_path();
+  if(logfile) opt_writable(argv[0], 'L', logfile);
+  if(csv) opt_writable(argv[0], 'O', csv);
+  if(stats) opt_writable(argv[0], 'Y', stats);
+  if((logfile && csv && !strcmp(logfile, csv)) || (logfile && stats && !strcmp(logfile, stats)) ||
+     (csv && stats && !strcmp(csv, stats)))
+    usage_error(argv[0], "log, connection log and stats need separate files");
+
+  endpoint endpoints[MAX_PORTS + DASH_MAX_LINES + 1] = {0};
+  int count = 0;
+  if(!analyzer_mode || !*analyzer_mode) {
+    for(j = 0; j < *port_count; j++) add_endpoint(argv[0], endpoints, &count, "caller", j, ports[j].addr);
+    for(j = 0; j < i; j++) if(cfg[j].dce_data.is_ip232)
+      add_endpoint(argv[0], endpoints, &count, "ip232", j, cfg[j].dce_data.tty);
+    if(webserver_get_port()) {
+      char web[32];
+      snprintf(web, sizeof(web), "%s:%d", webserver_get_bind(), webserver_get_port());
+      add_endpoint(argv[0], endpoints, &count, "web", 0, web);
+    }
   }
+
+  log_set_level(requested_log_level);
+  print_config_summary(g_check_mode ? stdout : stderr, cfg, i, ports, *port_count);
+  if(g_check_mode) exit(g_doctor ? doctor(endpoints, count, cfg, i) : 0);
+  if(logfile) {
+    FILE *lf = log_open(logfile);
+    if(!lf) usage_error(argv[0], "-L could not open log file %s: %s", logfile, strerror(errno));
+    log_set_file(lf);
+  }
+  if(csv && connlog_init() != 0)
+    usage_error(argv[0], "-O cannot open connection log %s: %s", csv, strerror(errno));
 
   LOG_EXIT();
   return i;

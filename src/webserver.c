@@ -3,10 +3,8 @@
  *
  * Security model:
  *   - Binds to 127.0.0.1 by default (override with TCPSER_DASH_BIND).
- *   - Optional shared secret (TCPSER_DASH_TOKEN). Visiting /?token=SECRET once
- *     sets an HttpOnly, SameSite=Strict cookie and redirects to /, so the token
- *     never stays in the address bar, history or proxy logs. API, SSE and
- *     /metrics accept either the cookie or ?token= (for curl / Prometheus).
+ *   - Sign-in uses a POST header and an HttpOnly, SameSite=Strict cookie.
+ *     Legacy ?token= links still work, but proxies can log their query strings.
  *   - Actions (hang up, clear timed blocks) are POSTs that additionally require
  *     the header X-Requested-With: tcpser, which a cross-site form cannot set.
  *   - Static files are embedded at build time (src/web/ -> web_assets.c); the
@@ -25,6 +23,7 @@
 #include <stdarg.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -57,7 +56,8 @@ static int g_web_socket = -1;
 static pthread_t g_web_thread;
 static _Atomic int g_web_running = 0;   /* set by main, read by the accept thread */
 static char g_web_bind[64] = "127.0.0.1";
-static char g_web_token[128] = {0};
+static char g_web_token[128], g_view_token[128];
+enum { DENIED, VIEWER, OPERATOR };
 static char g_web_hosts[256] = {0};     /* extra Host names accepted without a token (TCPSER_DASH_HOST) */
 static char g_web_name[64] = "TCPSER";
 /* Live-traffic CONTENT is opt-in (TCPSER_DASH_TRAFFIC=1): the raw bytes can
@@ -114,7 +114,7 @@ static void jb_qstr(jbuf_t *b, const char *s) {
   for(const unsigned char *p = (const unsigned char *)s; *p; p++) {
     unsigned char c = *p;
     if(c == '"' || c == '\\') { b->s[b->len++] = '\\'; b->s[b->len++] = (char)c; }
-    else if(c < 0x20 || c == 0x7f || c >= 0x80) { b->len += (size_t)sprintf(b->s + b->len, "\\u%04x", c); }
+    else if(c < 0x20 || c == 0x7f || c >= 0x80) { b->len += (size_t)snprintf(b->s + b->len, 7, "\\u%04x", (unsigned)c); }
     else b->s[b->len++] = (char)c;
   }
   b->s[b->len++] = '"'; b->s[b->len] = 0;
@@ -148,7 +148,15 @@ static const char *result_name(int r) {
   switch(r) { case 0: return "BLOCKED"; case 1: return "GATE_FAIL"; case 2: return "GATE_PASS"; case 3: return "CONNECTED"; default: return "UNKNOWN"; }
 }
 
-static void build_status_json(jbuf_t *b) {
+static void gate_json(jbuf_t *b, const modem_config *cfg) {
+  const char *mode = !cfg ? "unknown" : cfg->gate_mode == 1 ? "backspace" :
+                     cfg->gate_mode == 2 ? "password" : "off";
+  jb_printf(b, "{\"mode\":\"%s\",\"timeout\":%d,\"fails\":%d}", mode,
+            cfg ? cfg->gate_timeout : 0, cfg ? cfg->gate_max_fails : 0);
+}
+
+static void build_status_json(jbuf_t *b, int role) {
+  int payload = role == OPERATOR && g_web_traffic;
   extern dashboard_state_t g_dash;
   char ts[40];
   time_t now = time(NULL);
@@ -160,6 +168,7 @@ static void build_status_json(jbuf_t *b) {
   dashboard_lock();
   iso_time(now, ts, sizeof(ts));
   jb_raw(b, "{\"version\":\"" VERSION "\",\"name\":"); jb_qstr(b, g_web_name);
+  jb_printf(b, ",\"access\":\"%s\"", role == OPERATOR ? "operator" : "viewer");
   jb_printf(b, ",\"now\":\"%s\",\"uptime_s\":%ld,\"listen_port\":%d,", ts, (long)(now - g_dash.start_time), g_dash.port);
 
   /* lines */
@@ -171,22 +180,34 @@ static void build_status_json(jbuf_t *b) {
     if(!first) jb_raw(b, ",");
     first = 0;
     jb_printf(b, "{\"id\":%d,\"device\":", i); jb_qstr(b, l->device);
-    jb_printf(b, ",\"speed\":%d,\"state\":\"%s\",\"peer\":", l->speed, l->connected ? "connected" : "idle");
-    jb_qstr(b, l->connected ? l->peer_ip : NULL);
-    if(l->connected) { iso_time(l->session_start, ts, sizeof(ts)); jb_printf(b, ",\"since\":\"%s\",\"session_s\":%ld", ts, (long)(now - l->session_start)); }
-    else jb_raw(b, ",\"since\":null,\"session_s\":0");
+    const modem_config *cfg = l->cfg;
+    int ready = dashboard_line_ready(l);
+    int ip232 = cfg->dce_data.is_ip232;
+    const char *link = ready ? "attached" : ip232 ? "waiting" : "reconnecting";
+    jb_printf(b, ",\"speed\":%d,\"state\":\"%s\",\"link\":\"%s\",\"peer\":",
+              l->speed, dashboard_phase_name(l->phase), link);
+    jb_qstr(b, dashboard_line_has_call(l) ? l->peer_ip : NULL);
+    jb_raw(b, ",\"reason\":"); jb_qstr(b, l->reason);
+    jb_raw(b, ",\"direction\":"); jb_qstr(b, l->phase == DASH_IDLE ? NULL : l->outbound ? "outbound" : "inbound");
+    jb_raw(b, ",\"ip232\":"); jb_qstr(b, ip232 ? cfg->dce_data.tty : NULL);
+    jb_raw(b, ",\"gate\":"); gate_json(b, cfg);
+    jb_raw(b, ",\"ports\":[");
+    for(int p = 0; p < cfg->listen_count; p++) jb_printf(b, "%s%d", p ? "," : "", cfg->listen_ports[p]);
+    jb_raw(b, "],\"caller_port\":");
+    if(l->caller_port) jb_printf(b, "%d", l->caller_port); else jb_raw(b, "null");
+    if(dashboard_line_has_call(l))
+      jb_printf(b, ",\"call_id\":\"%ld-%u\"", (long)l->call_start, l->call_gen);
+    if(l->connected) {
+      iso_time(l->session_start, ts, sizeof(ts));
+      jb_printf(b, ",\"since\":\"%s\",\"session_s\":%ld", ts, (long)(now - l->session_start));
+    } else jb_raw(b, ",\"since\":null,\"session_s\":0");
     jb_printf(b, ",\"bytes_in\":%lu,\"bytes_out\":%lu,\"dcd\":%s,\"dtr\":%s}",
-              l->bytes_in, l->bytes_out, l->connected ? "true" : "false", l->dtr ? "true" : "false");
+              l->bytes_in, l->bytes_out, l->dcd ? "true" : "false", l->dtr ? "true" : "false");
   }
-  jb_raw(b, "],");
-
-  /* gate (from line 0's config) */
-  {
-    modem_config *c = (modem_config *)(g_dash.lines[0].inited ? g_dash.lines[0].cfg : g_dash.modem_cfg);
-    const char *mode = "off"; int to = 0, fails = 0;
-    if(c) { mode = c->gate_mode == 1 ? "backspace" : c->gate_mode == 2 ? "password" : "off"; to = c->gate_timeout; fails = c->gate_max_fails; }
-    jb_printf(b, "\"gate\":{\"mode\":\"%s\",\"timeout\":%d,\"fails\":%d},", mode, to, fails);
-  }
+  /* Preserve the original first-line summary for existing monitors. */
+  jb_raw(b, "],\"gate\":");
+  gate_json(b, g_dash.lines[0].cfg);
+  jb_raw(b, ",");
 
   /* counters */
   jb_printf(b, "\"stats\":{\"total_connections\":%lu,\"dropped\":%lu,\"blocked\":%lu,\"gate_pass\":%lu,\"gate_fail\":%lu,\"bytes_in\":%lu,\"bytes_out\":%lu},",
@@ -204,14 +225,14 @@ static void build_status_json(jbuf_t *b) {
   jb_raw(b, "],");
 
   /* traffic, oldest first so the client appends naturally */
-  jb_printf(b, "\"traffic_content\":%s,\"traffic\":[", g_web_traffic ? "true" : "false");
+  jb_printf(b, "\"traffic_content\":%s,\"traffic\":[", payload ? "true" : "false");
   {
     int n = g_dash.traffic_count < DASH_TRAFFIC_LINES ? g_dash.traffic_count : DASH_TRAFFIC_LINES;
     for(int i = n - 1; i >= 0; i--) {
       int idx = (g_dash.traffic_head - 1 - i + DASH_TRAFFIC_LINES) % DASH_TRAFFIC_LINES;
       dash_traffic_line_t *t = &g_dash.traffic[idx];
       jb_printf(b, "%s{\"dir\":\"%s\",\"bytes\":%d,\"raw\":", i == n - 1 ? "" : ",", t->type == 16 ? "in" : "out", t->bytes);
-      if(g_web_traffic) { int rl = t->rawlen; if(rl > (int)sizeof(t->raw)) rl = (int)sizeof(t->raw); jb_b64(b, t->raw, rl); }
+      if(payload) { int rl = t->rawlen; if(rl > (int)sizeof(t->raw)) rl = (int)sizeof(t->raw); jb_b64(b, t->raw, rl); }
       else jb_raw(b, "null");
       jb_raw(b, "}");
     }
@@ -276,6 +297,17 @@ static void build_metrics(jbuf_t *b) {
     g_dash.bytes_in, g_dash.bytes_out, (long)(now - g_dash.start_time), g_dash.connected ? 1 : 0);
   for(int i = 0; i < DASH_MAX_LINES; i++)
     if(g_dash.lines[i].inited) jb_printf(b, "tcpser_line_connected{line=\"%d\"} %d\n", i, g_dash.lines[i].connected ? 1 : 0);
+  jb_raw(b, "# HELP tcpser_line_state Current call phase per modem.\n# TYPE tcpser_line_state gauge\n");
+  for(int i = 0; i < DASH_MAX_LINES; i++) {
+    dash_line_t *l = &g_dash.lines[i];
+    if(!l->inited) continue;
+    for(dash_phase_t phase = DASH_IDLE; phase < DASH_PHASES; phase++)
+      jb_printf(b, "tcpser_line_state{line=\"%d\",state=\"%s\"} %d\n",
+                i, dashboard_phase_name(phase), l->phase == phase);
+  }
+  jb_raw(b, "# HELP tcpser_line_attached Local serial device or emulator attached.\n# TYPE tcpser_line_attached gauge\n");
+  for(int i = 0; i < DASH_MAX_LINES; i++)
+    if(g_dash.lines[i].inited) jb_printf(b, "tcpser_line_attached{line=\"%d\"} %d\n", i, dashboard_line_ready(&g_dash.lines[i]) ? 1 : 0);
   dashboard_unlock();
 }
 
@@ -295,7 +327,8 @@ static const char *status_text(int code) {
   switch(code) {
     case 200: return "OK"; case 204: return "No Content"; case 302: return "Found"; case 304: return "Not Modified";
     case 400: return "Bad Request"; case 401: return "Unauthorized"; case 403: return "Forbidden"; case 404: return "Not Found";
-    case 405: return "Method Not Allowed"; case 503: return "Service Unavailable"; default: return "Error";
+    case 405: return "Method Not Allowed"; case 409: return "Conflict";
+    case 500: return "Internal Server Error"; case 503: return "Service Unavailable"; default: return "Error";
   }
 }
 
@@ -311,7 +344,7 @@ static void send_response(int fd, int code, const char *ctype, const char *extra
     "X-Content-Type-Options: nosniff\r\n"
     "X-Frame-Options: DENY\r\n"
     "Referrer-Policy: no-referrer\r\n"
-    "Content-Security-Policy: default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'\r\n"
+    "Content-Security-Policy: default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n"
     "%s\r\n",
     code, status_text(code), ctype ? ctype : "text/plain; charset=utf-8", blen, extra ? extra : "");
   if(n < 0 || n >= (int)sizeof(hdr)) return;
@@ -347,7 +380,7 @@ static int header_get(const char *req, const char *name, char *out, size_t outsz
  * "same origin". Such a request carries the attacker's NAME in Host, so
  * without a token we answer only to an IP literal, "localhost", the bind
  * address, or a name the operator listed (--web-host). With a token the
- * cookie is bound to the real origin and the check is not needed (and a
+ * cookie is bound to the host and the check is not needed (and a
  * reverse proxy may pass any public name). */
 static int host_allowed(const char *req) {
   char host[128];
@@ -397,13 +430,72 @@ static int query_get(const char *query, const char *key, char *out, size_t outsz
   return 0;
 }
 
-/* 1 if no token is configured, or the query/cookie token matches (constant time). */
-static int request_authorized(const char *req, const char *query) {
-  char supplied[160], cookies[1024];
-  if(g_web_token[0] == 0) return 1;
-  if(query && query_get(query, "token", supplied, sizeof(supplied)) && ct_streq(supplied, g_web_token)) return 1;
-  if(header_get(req, "Cookie", cookies, sizeof(cookies)) && cookie_get(cookies, COOKIE_NAME, supplied, sizeof(supplied)) && ct_streq(supplied, g_web_token)) return 1;
-  return 0;
+/* Session IDs are random opaque handles. The two roles have separate
+ * quotas so signing in as a viewer can never evict an operator. */
+#define SESSION_SLOTS 16
+#define SESSION_TTL_S (8 * 60 * 60)
+typedef struct { char id[65]; time_t expires; } browser_session;
+static browser_session sessions[2][SESSION_SLOTS];
+static pthread_mutex_t session_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static int new_session(int role, char id[65]) {
+  static const char hex[] = "0123456789abcdef";
+  unsigned char bytes[32];
+  int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+  if(fd < 0) return 0;
+  size_t used = 0;
+  while(used < sizeof(bytes)) {
+    ssize_t n = read(fd, bytes + used, sizeof(bytes) - used);
+    if(n < 0 && errno == EINTR) continue;
+    if(n <= 0) { close(fd); return 0; }
+    used += (size_t)n;
+  }
+  close(fd);
+  for(size_t i = 0; i < sizeof(bytes); i++) {
+    id[2*i] = hex[bytes[i] >> 4]; id[2*i+1] = hex[bytes[i] & 15];
+  }
+  id[64] = 0;
+  pthread_mutex_lock(&session_mutex);
+  browser_session *pool = sessions[role - VIEWER], *slot = pool;
+  for(int n = 1; n < SESSION_SLOTS; n++)
+    if(pool[n].expires < slot->expires) slot = &pool[n];
+  memcpy(slot->id, id, sizeof(slot->id));
+  slot->expires = mono_now() + SESSION_TTL_S;
+  pthread_mutex_unlock(&session_mutex);
+  return 1;
+}
+
+static int session_role(const char *id, int revoke) {
+  if(strlen(id) != 64) return DENIED;
+  int result = DENIED;
+  pthread_mutex_lock(&session_mutex);
+  time_t now = mono_now();
+  for(int role = VIEWER; role <= OPERATOR; role++) {
+    for(int n = 0; n < SESSION_SLOTS; n++) {
+      browser_session *s = &sessions[role - VIEWER][n];
+      if(s->expires > now && ct_streq(s->id, id)) {
+        result = role;
+        if(revoke) memset(s, 0, sizeof(*s));
+      }
+    }
+  }
+  pthread_mutex_unlock(&session_mutex);
+  return result;
+}
+
+static int token_role(const char *token) {
+  if(g_web_token[0] && ct_streq(token, g_web_token)) return OPERATOR;
+  if(g_view_token[0] && ct_streq(token, g_view_token)) return VIEWER;
+  return DENIED;
+}
+
+static void sign_in(int fd, int redirect, int role, const char *previous) {
+  char extra[320], id[65];
+  if(!new_session(role, id)) { send_text(fd, 503, "Unable to create session"); return; }
+  session_role(previous, 1);
+  snprintf(extra, sizeof(extra), "%sSet-Cookie: " COOKIE_NAME "=%s; Path=/; HttpOnly; SameSite=Strict\r\nCache-Control: no-store\r\n",
+           redirect ? "Location: /\r\n" : "", id);
+  send_response(fd, redirect ? 302 : 204, NULL, extra, NULL, 0);
 }
 
 /* Second CSRF line of defence for the POST actions: a browser says where a
@@ -471,19 +563,25 @@ static void handle_request(int fd) {
   char *query = strchr(request.path, '?');
   if(query) { *query = 0; query++; }
   const char *path = request.path;
-  int authed = request_authorized(buffer, query);
+  char supplied[160], cookies[1024], session[160] = "";
+  if(header_get(buffer, "Cookie", cookies, sizeof(cookies)))
+    cookie_get(cookies, COOKIE_NAME, session, sizeof(session));
+  int has_header = header_get(buffer, "X-Tcpser-Token", supplied, sizeof(supplied));
+  int header_role = has_header ? token_role(supplied) : DENIED;
+  int has_query = query && query_get(query, "token", supplied, sizeof(supplied));
+  int query_role = has_query ? token_role(supplied) : DENIED;
+  int use_cookie = g_web_token[0] && !has_header && !has_query;
+  int role = !g_web_token[0] ? OPERATOR : has_header ? header_role :
+             has_query ? query_role : session_role(session, 0);
   int is_get = strcmp(request.method, "GET") == 0 || strcmp(request.method, "HEAD") == 0;
   int is_post = strcmp(request.method, "POST") == 0;
   g_head_only = strcmp(request.method, "HEAD") == 0;
-  LOG(LOG_DEBUG, "Web request: %s %s (%s)", request.method, path, authed ? "auth" : "anon");
+  LOG(LOG_DEBUG, "Web request: %s %s (%s)", request.method, path, role ? "auth" : "anon");
 
   /* ---- sign-in: /?token=SECRET -> cookie + redirect to a clean URL ---- */
-  if(is_get && strcmp(path, "/") == 0 && query && strstr(query, "token=") && g_web_token[0]) {
-    char supplied[160];
-    if(query_get(query, "token", supplied, sizeof(supplied)) && ct_streq(supplied, g_web_token)) {
-      char extra[320];
-      snprintf(extra, sizeof(extra), "Location: /\r\nSet-Cookie: " COOKIE_NAME "=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000\r\nCache-Control: no-store\r\n", g_web_token);
-      send_response(fd, 302, "text/plain; charset=utf-8", extra, "", 0);
+  if(is_get && strcmp(path, "/") == 0 && has_query && g_web_token[0]) {
+    if(query_role) {
+      sign_in(fd, 1, query_role, session);
       close(fd); return;
     }
     send_text(fd, 401, "Unauthorized"); close(fd); return;
@@ -503,11 +601,16 @@ static void handle_request(int fd) {
     close(fd); return;
   }
 
-  /* ---- everything below needs auth ---- */
-  if(!authed) { send_response(fd, 401, "text/plain; charset=utf-8", "Cache-Control: no-store\r\n", "Unauthorized: open /?token=YOUR_TOKEN once to sign in", 53); close(fd); return; }
+  /* Do not accept an existing cookie as proof that a freshly entered token is valid. */
+  int login = is_post && strcmp(path, "/api/login") == 0;
+  if(!role || (login && !header_role)) {
+    const char msg[] = "Unauthorized. Open / to sign in.";
+    send_response(fd, 401, NULL, "Cache-Control: no-store\r\n", msg, sizeof(msg) - 1);
+    close(fd); return;
+  }
 
   if(is_get && strcmp(path, "/api/status") == 0) {
-    jbuf_t b; jb_init(&b); build_status_json(&b); send_json(fd, 200, &b); jb_free(&b); close(fd); return;
+    jbuf_t b; jb_init(&b); build_status_json(&b, role); send_json(fd, 200, &b); jb_free(&b); close(fd); return;
   }
   if(is_get && strcmp(path, "/metrics") == 0) {
     jbuf_t b; jb_init(&b); build_metrics(&b);
@@ -515,11 +618,16 @@ static void handle_request(int fd) {
     jb_free(&b); close(fd); return;
   }
   if(is_get && strcmp(path, "/api/events") == 0) {
+    if(g_head_only) {
+      send_response(fd, 200, "text/event-stream", "Cache-Control: no-store\r\n", NULL, 0);
+      close(fd); return;
+    }
     if(!sse_slot_take()) { send_text(fd, 503, "Too many live streams"); close(fd); return; }
     const char *hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\nX-Content-Type-Options: nosniff\r\n\r\nretry: 3000\n\n";
     if(write_all_fd(fd, hdr, strlen(hdr)) == 0) {
       for(int t = 0; t < SSE_MAX_S && g_web_running; t += SSE_PERIOD_S) {
-        jbuf_t b; jb_init(&b); jb_raw(&b, "event: status\ndata: "); build_status_json(&b); jb_raw(&b, "\n\n");
+        if(use_cookie && session_role(session, 0) != role) break;
+        jbuf_t b; jb_init(&b); jb_raw(&b, "event: status\ndata: "); build_status_json(&b, role); jb_raw(&b, "\n\n");
         int rc = b.err ? -1 : write_all_fd(fd, b.s, b.len);
         jb_free(&b);
         if(rc < 0) break;
@@ -534,15 +642,36 @@ static void handle_request(int fd) {
     char xrw[32];
     if(!header_get(buffer, "X-Requested-With", xrw, sizeof(xrw)) || strcmp(xrw, "tcpser") != 0) { send_text(fd, 403, "Forbidden"); close(fd); return; }
     if(!same_origin_post(buffer)) { send_text(fd, 403, "Forbidden: cross-site request"); close(fd); return; }
-    int line;
-    if(sscanf(path, "/api/line/%d/hangup", &line) == 1 && strstr(path, "/hangup")) {
+    if(login) { sign_in(fd, 0, header_role, session); close(fd); return; }
+    if(strcmp(path, "/api/logout") == 0) {
+      session_role(session, 1);
+      send_response(fd, 204, NULL, "Set-Cookie: " COOKIE_NAME "=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0\r\nCache-Control: no-store\r\n", NULL, 0);
+      close(fd); return;
+    }
+    if(role != OPERATOR) { send_text(fd, 403, "Read-only console"); close(fd); return; }
+    int line, end = 0;
+    if(sscanf(path, "/api/line/%2d/hangup%n", &line, &end) == 1 && end && !path[end]) {
       extern dashboard_state_t g_dash;
       modem_config *c = NULL;
+      char requested[64], current[64];
+      int conditional = header_get(buffer, "X-Tcpser-Call", requested, sizeof(requested));
+      int stale = 0;
       dashboard_lock();
-      if(line >= 0 && line < DASH_MAX_LINES && g_dash.lines[line].inited) c = (modem_config *)g_dash.lines[line].cfg;
+      if(line >= 0 && line < DASH_MAX_LINES && g_dash.lines[line].inited) {
+        dash_line_t *l = &g_dash.lines[line];
+        c = l->cfg;
+        if(c) {
+          unsigned gen = l->call_gen;
+          snprintf(current, sizeof(current), "%ld-%u", (long)l->call_start, gen);
+          stale = !dashboard_line_has_call(l) || gen != c->line_data.gen ||
+                  (conditional && strcmp(requested, current) != 0);
+          if(!stale) c->hangup_gen = gen;
+        }
+      }
       dashboard_unlock();
       if(!c) { send_text(fd, 404, "No such line"); close(fd); return; }
-      writePipe(c->mp[1][1], MSG_HANGUP);
+      if(stale) { send_text(fd, 409, "Call has changed"); close(fd); return; }
+      if(writePipe(c->mp[1][1], MSG_CALL_HANGUP) != 1) { send_text(fd, 503, "Line unavailable"); close(fd); return; }
       dashboard_note("web: hang up requested on line %d", line);
       send_text(fd, 200, "{\"ok\":true}"); close(fd); return;
     }
@@ -639,27 +768,49 @@ void webserver_init(int port) {
   g_web_port = port;
 }
 
+static void read_token(const char *name, char *out, size_t size) {
+  const char *value = getenv(name);
+  if(!value || !*value) return;
+  if(strlen(value) >= size || value[strspn(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")]) {
+    fprintf(stderr, "  tcpser: %s requires 1..%zu letters, digits, '-', '_' or '.'\n", name, size - 1);
+    exit(2);
+  }
+  safe_strncpy(out, value, size);
+}
+
 /* Called once option parsing is complete, so --web-bind/--web-token given
  * after -H (or in a config file) are seen. */
 void webserver_read_env(void) {
   const char *bind_env = getenv("TCPSER_DASH_BIND");
-  const char *token_env = getenv("TCPSER_DASH_TOKEN");
   const char *traffic_env = getenv("TCPSER_DASH_TRAFFIC");
   const char *name_env = getenv("TCPSER_DASH_NAME");
   const char *host_env = getenv("TCPSER_DASH_HOST");
   if(host_env && host_env[0]) safe_strncpy(g_web_hosts, host_env, sizeof(g_web_hosts));
-  if(bind_env && bind_env[0]) safe_strncpy(g_web_bind, bind_env, sizeof(g_web_bind));
-  if(token_env && token_env[0]) {
-    /* the token travels in a URL and a cookie: keep it to URL-safe characters */
-    for(const char *p = token_env; *p; p++) {
-      if(!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '-' || *p == '_' || *p == '.')) {
-        fprintf(stderr, "  ERROR: TCPSER_DASH_TOKEN may only contain letters, digits, '-', '_' and '.'\n");
-        exit(2);
-      }
-    }
-    safe_strncpy(g_web_token, token_env, sizeof(g_web_token));
+  struct in_addr addr;
+  if(bind_env && strcmp(bind_env, "localhost") == 0) bind_env = "127.0.0.1";
+  if(inet_pton(AF_INET, bind_env ? bind_env : g_web_bind, &addr) != 1) {
+    fprintf(stderr, "  tcpser: --web-bind expects an IPv4 address\n");
+    exit(2);
   }
-  if(traffic_env && (traffic_env[0] == '1' || traffic_env[0] == 'y' || traffic_env[0] == 'Y' || traffic_env[0] == 't' || traffic_env[0] == 'T')) g_web_traffic = 1;
+  if(bind_env) safe_strncpy(g_web_bind, bind_env, sizeof(g_web_bind));
+  read_token("TCPSER_DASH_TOKEN", g_web_token, sizeof(g_web_token));
+  read_token("TCPSER_DASH_VIEW_TOKEN", g_view_token, sizeof(g_view_token));
+  if(g_view_token[0] && (!g_web_token[0] || ct_streq(g_view_token, g_web_token))) {
+    fprintf(stderr, "  tcpser: TCPSER_DASH_VIEW_TOKEN requires a distinct TCPSER_DASH_TOKEN\n");
+    exit(2);
+  }
+  /* A partial match in an environment variable must never opt in to capture. */
+  g_web_traffic = traffic_env && (!strcmp(traffic_env, "1") || !strcasecmp(traffic_env, "yes") ||
+                                  !strcasecmp(traffic_env, "true") || !strcasecmp(traffic_env, "on"));
+  int loopback = (ntohl(addr.s_addr) >> 24) == 127;
+  if(!loopback && !g_web_token[0]) {
+    fprintf(stderr, "  tcpser: a non-loopback --web-bind requires TCPSER_DASH_TOKEN. Use 127.0.0.1 for local access.\n");
+    exit(2);
+  }
+  if(g_web_traffic && (!loopback || !g_web_token[0])) {
+    fprintf(stderr, "  tcpser: --web-traffic requires a loopback web listener and TCPSER_DASH_TOKEN\n");
+    exit(2);
+  }
   if(name_env && name_env[0]) safe_strncpy(g_web_name, name_env, sizeof(g_web_name));
 }
 
@@ -675,11 +826,7 @@ int webserver_start(void) {
   memset(&server_addr, 0, sizeof(server_addr));
   server_addr.sin_family = AF_INET;
   server_addr.sin_port = htons((uint16_t)g_web_port);
-  if(inet_pton(AF_INET, g_web_bind, &server_addr.sin_addr) != 1) {
-    LOG(LOG_WARN, "Invalid dashboard bind address '%s', falling back to 127.0.0.1", g_web_bind);
-    safe_strncpy(g_web_bind, "127.0.0.1", sizeof(g_web_bind));
-    inet_pton(AF_INET, g_web_bind, &server_addr.sin_addr);
-  }
+  inet_pton(AF_INET, g_web_bind, &server_addr.sin_addr); /* validated in webserver_read_env */
   if(bind(g_web_socket, (struct sockaddr *)&server_addr, sizeof(server_addr)) < 0) {
     LOG(LOG_ERROR, "Failed to bind web server to %s:%d: %s", g_web_bind, g_web_port, strerror(errno));
     fprintf(stderr, "  ERROR: web dashboard could not bind %s:%d: %s\n", g_web_bind, g_web_port, strerror(errno));
@@ -690,12 +837,6 @@ int webserver_start(void) {
     fprintf(stderr, "  ERROR: web dashboard could not listen on port %d: %s\n", g_web_port, strerror(errno));
     close(g_web_socket); g_web_socket = -1; return -1;
   }
-
-  int loopback = (strcmp(g_web_bind, "127.0.0.1") == 0 || strcmp(g_web_bind, "localhost") == 0);
-  if(!loopback && g_web_token[0] == 0)
-    LOG(LOG_WARN, "Web dashboard bound to %s with NO token - caller IPs and stats are exposed to anyone who can reach port %d. Set TCPSER_DASH_TOKEN.", g_web_bind, g_web_port);
-  if(g_web_traffic && (!loopback || g_web_token[0] == 0))
-    LOG(LOG_WARN, "TCPSER_DASH_TRAFFIC is ON - the web dashboard streams caller session CONTENT. Only expose this behind localhost + a token.");
 
   set_cloexec(g_web_socket);
   g_web_running = 1;
@@ -729,3 +870,5 @@ int webserver_is_running(void) { return g_web_running; }
 int webserver_get_port(void) { return g_web_port; }
 const char *webserver_get_bind(void) { return g_web_bind; }
 int webserver_has_token(void) { return g_web_token[0] != 0; }
+
+int webserver_traffic_enabled(void) { return g_web_traffic; }

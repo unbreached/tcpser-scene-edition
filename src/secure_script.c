@@ -139,7 +139,8 @@ static void child_note(int logfd, const char *name, const char *msg, long n) {
 static char **build_hook_env(const char *peer_ip) {
     static const char *drop[] = { "IFS=", "PATH=", "LD_PRELOAD=", "LD_LIBRARY_PATH=",
                                   "DYLD_INSERT_LIBRARIES=", "DYLD_LIBRARY_PATH=",
-                                  "TCPSER_PEER_IP=", "TCPSER_SCRIPT_DIR=", NULL };
+                                  "TCPSER_PEER_IP=", "TCPSER_SCRIPT_DIR=",
+                                  "TCPSER_DASH_TOKEN=", "TCPSER_DASH_VIEW_TOKEN=", "TCPSER_GATE_PASSWORD=", NULL };
     int n = 0;
     for (char **e = environ; e && *e; e++) n++;
     char **env = calloc((size_t)n + 4, sizeof(char *));
@@ -208,17 +209,20 @@ int execute_script_secure(const char *script_name, const char *peer_ip, int time
         LOG(LOG_ERROR, "Out of memory building hook environment");
         return SCRIPT_EXEC_FAILED;
     }
-    int logfd = log_get_fd();
+    int logfd = log_dup_fd();
+    if (logfd < 0) { free(env); return SCRIPT_EXEC_FAILED; }
     char *const script_argv[] = { (char *)script_name, (char *)NULL };
 
     pid = fork();
     if (pid < 0) {
         LOG(LOG_ERROR, "Failed to fork for script execution: %s", strerror(errno));
+        close(logfd);
         free(env);
         return SCRIPT_EXEC_FAILED;
     }
     if (pid > 0) {
         /* Parent: supervisor is running detached; it is auto-reaped (SIGCHLD ignored). */
+        close(logfd);
         free(env);
         return SCRIPT_OK;
     }

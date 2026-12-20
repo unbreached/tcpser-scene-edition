@@ -32,6 +32,15 @@ jobs:
       - name: Test
         run: make CC=${{ matrix.cc }} check
 
+  sanitizers:
+    name: AddressSanitizer and UndefinedBehaviorSanitizer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --check src/web/app.js
+      - run: make check-asan
+      - run: sh tests/install.sh
+
   linux-32bit:
     name: 32-bit (as on Raspberry Pi OS armhf)
     runs-on: ubuntu-24.04

@@ -10,7 +10,6 @@
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const pad = (s, n, right) => { s = String(s); if (s.length >= n) return s.slice(0, n); return right ? s.padStart(n) : s.padEnd(n); };
   const fmtBytes = (n) => n < 1024 ? n + "B" : n < 1048576 ? (n / 1024).toFixed(1) + "K" : (n / 1048576).toFixed(1) + "M";
   const fmtDur = (s) => { s = Math.max(0, s | 0); const h = (s / 3600) | 0, m = ((s % 3600) / 60) | 0, x = s % 60;
     return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}`; };
@@ -21,6 +20,7 @@
   const PAGES = ["status", "callers", "traffic", "security"];
   const PAGE_KEYS = { F2: "status", F3: "callers", F4: "traffic", F6: "security", "1": "status", "2": "callers", "3": "traffic", "4": "security" };
 
+  let readOnly = false;
   let mode = "petscii", paused = false, lastData = null, frozen = null, pendingAsk = null, es = null, page = "status";
 
   // ---- per-browser preferences (phosphor, screen) -------------------------
@@ -34,7 +34,10 @@
     if (!PAGES.includes(p)) return;
     page = p;
     document.querySelectorAll(".page").forEach((el) => { el.hidden = el.dataset.page !== p; });
-    document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.page === p));
+    document.querySelectorAll("#tabs button").forEach((b) => {
+      b.classList.toggle("on", b.dataset.page === p);
+      b.setAttribute("aria-pressed", String(b.dataset.page === p));
+    });
     if (save) pref("page", p);
     if (lastData) render(lastData);
   }
@@ -42,8 +45,20 @@
 
   // ---- message line ------------------------------------------------------
   function msg(text, cls) { const m = $("msg"); m.textContent = text || ""; m.className = "msgline" + (cls ? " " + cls : ""); }
-  function ask(text, onYes) { pendingAsk = onYes; msg(text + "  (Y/N)", "ask"); }
-  function answer(yes) { const fn = pendingAsk; pendingAsk = null; msg(""); if (yes && fn) fn(); }
+  function ask(text, onYes) {
+    pendingAsk = onYes;
+    $("question").textContent = text;
+    $("confirm").showModal();
+  }
+  function answer(yes) {
+    const fn = pendingAsk;
+    pendingAsk = null;
+    $("confirm").close();
+    if (yes && fn) fn();
+  }
+  $("accept").onclick = () => answer(true);
+  $("cancel").onclick = () => answer(false);
+  $("confirm").oncancel = () => answer(false);
 
   // ---- PETSCII rendering -------------------------------------------------
   const CTL = { 0x05: "WHT", 0x0d: "⏎", 0x0a: "␊", 0x0e: "LC", 0x8e: "UC", 0x11: "↓", 0x91: "↑", 0x1d: "→", 0x9d: "←", 0x12: "RVS", 0x92: "/RVS",
@@ -79,8 +94,9 @@
     values.forEach((v, i) => {
       const lvl = v === 0 ? 0 : Math.max(1, Math.round((v / max) * 8));
       const s = document.createElement("span");
-      s.textContent = BLOCKS[lvl];
-      if (i === values.length - 1) s.className = "now";
+      s.textContent = lvl ? BLOCKS[lvl] : "·";
+      if (!lvl) s.classList.add("zero");
+      if (i === values.length - 1) s.classList.add("now");
       s.title = (opts.label ? opts.label(i) + ": " : "") + (opts.fmt ? opts.fmt(v) : v);
       el.appendChild(s);
     });
@@ -88,53 +104,83 @@
   function renderCharts(d) {
     const s = d.series; if (!s) return;
     const calls = s.hour_calls, fails = s.hour_fail;
-    const hourOf = (i) => String(((s.hour_now - (23 - i)) % 24 + 24) % 24).padStart(2, "0");
+    const hourOf = (i) => String(new Date(Date.parse(d.now) - (23 - i) * 3600000).getHours()).padStart(2, "0");
     bars($("ch-calls"), calls, { label: (i) => "hour " + hourOf(i), fmt: (v) => v + " call" + (v === 1 ? "" : "s") });
     bars($("ch-fail"), fails, { label: (i) => "hour " + hourOf(i), fmt: (v) => v + " fail" + (v === 1 ? "" : "s") });
     let axs = ""; for (let i = 0; i < 24; i++) { if (i % 6 === 0) { axs += hourOf(i); i++; } else axs += " "; }
-    $("ax-hours").textContent = axs.slice(0, 24) + "  hour of day";
+    $("ax-hours").textContent = axs.slice(0, 24) + "  local";
     const sumC = calls.reduce((a, b) => a + b, 0), sumF = fails.reduce((a, b) => a + b, 0), peak = Math.max(0, ...calls);
     $("calls-sum").textContent = `${sumC} TOTAL · PEAK ${peak}/H`;
     $("fail-sum").textContent = `${sumF} TOTAL`;
     // narrow screens get the last 30 minutes so the chart stays on the grid
-    const narrow = window.innerWidth < 700, win = narrow ? 30 : 60;
+    const narrow = $("ch-in").clientWidth < 550, win = narrow ? 30 : 60;
     const mIn = s.min_in.slice(-win), mOut = s.min_out.slice(-win);
     bars($("ch-in"), mIn, { label: (i) => (win - 1 - i) + " min ago", fmt: fmtBytes });
     bars($("ch-out"), mOut, { label: (i) => (win - 1 - i) + " min ago", fmt: fmtBytes });
-    $("ax-min").textContent = narrow ? "-30m      -20       -10       now" : "-60m      -50       -40       -30       -20       -10       now";
-    const tIn = s.min_in.reduce((a, b) => a + b, 0), tOut = s.min_out.reduce((a, b) => a + b, 0);
+    $("ax-min").textContent = ("-" + (win - 1) + "m").padEnd(win - 3, " ") + "now";
+    const tIn = mIn.reduce((a, b) => a + b, 0), tOut = mOut.reduce((a, b) => a + b, 0);
     { const t = $("traf-sum"); t.textContent = `${win} MIN  `; t.append(span("dn", "↓" + fmtBytes(tIn)), " ", span("up", "↑" + fmtBytes(tOut))); }
     $("act-sub").textContent = "AS OF " + timeOf(d.now) + " " + dateOf(d.now);
   }
 
   // ---- records ------------------------------------------------------------
   function span(cls, text) { const s = document.createElement("span"); if (cls) s.className = cls; s.textContent = text; return s; }
+  function field(label, value, cls) {
+    const el = span(cls, value);
+    el.dataset.label = label;
+    el.setAttribute("aria-label", label + " " + value);
+    return el;
+  }
+  const hasCall = (l) => ["gating", "ringing", "connected"].includes(l.state);
+  const gateDescription = (gate) => gate.mode === "off" ? "OFF" :
+    `${gate.mode.toUpperCase()} ${gate.timeout}S / BLOCK AFTER ${gate.fails}`;
+  function hangup(l) {
+    ask(`HANG UP LINE ${l.id} (${l.peer})?`, () =>
+      act(`/api/line/${l.id}/hangup`, `HANGUP REQUESTED ON LINE ${l.id}`, { "X-Tcpser-Call": l.call_id }));
+  }
   function renderLines(lines) {
     const host = $("lines"); host.textContent = "";
+    $("line-count").textContent = lines.filter((l) => l.state === "connected").length + " / " + lines.length + " ONLINE";
     lines.forEach((l) => {
-      const pre = document.createElement("pre"); pre.className = "rec";
-      pre.append(pad(l.id, 2, true) + " " + pad(l.device, 17) + " " + pad(l.speed, 5, true) + " ");
-      pre.append(span(l.state === "connected" ? "st-on" : "st-off", pad(l.state === "connected" ? "CARRIER" : "IDLE", 8)));
-      pre.append(" " + pad(l.state === "connected" ? l.peer : "", 16) + " " + pad(l.state === "connected" ? fmtDur(l.session_s) : "", 5, true) + " ");
-      pre.append(span("in", pad(l.state === "connected" ? fmtBytes(l.bytes_in) : "", 6, true)), " ", span("out", pad(l.state === "connected" ? fmtBytes(l.bytes_out) : "", 7, true)), "  ");
-      pre.append(span(l.dcd ? "led" : "led-off", l.dcd ? "●" : "○"), "   ", span(l.dtr ? "led" : "led-off", l.dtr ? "●" : "○"));
-      if (l.state === "connected") {
-        pre.append("  ");
-        const b = document.createElement("button"); b.type = "button"; b.className = "act"; b.textContent = "F8=HANG UP";
-        b.onclick = () => ask(`HANG UP LINE ${l.id} (${l.peer})?`, () => act(`/api/line/${l.id}/hangup`, `LINE ${l.id} HUNG UP`));
-        pre.append(b);
+      const row = document.createElement("div"); row.className = "rec line";
+      const on = l.state === "connected";
+      const led = (label, active) => {
+        const el = field(label, active ? "●" : "○", active ? "led" : "led-off");
+        el.setAttribute("aria-label", label + (active ? " on" : " off"));
+        return el;
+      };
+      row.append(field("Line", l.id), field("Device", l.device), field("Baud", l.speed),
+                 field("State", on ? "ONLINE" : l.state.toUpperCase(),
+                       on ? "st-on" : l.state === "idle" ? "st-off" : "warn"),
+                 field("Peer", l.peer || "—"), field("Duration", on ? fmtDur(l.session_s) : "—"),
+                 field("In", on ? fmtBytes(l.bytes_in) : "—", "in"), field("Out", on ? fmtBytes(l.bytes_out) : "—", "out"),
+                 led("DCD", l.dcd), led("DTR", l.dtr));
+      if (hasCall(l) && !readOnly) {
+        const btn = actBtn("Hang up", "", () => hangup(l), l.call_id);
+        btn.setAttribute("aria-label", "Hang up line " + l.id);
+        row.append(btn);
       }
-      host.appendChild(pre);
+      const detail = span("line-detail", "");
+      const link = l.link === "waiting" ? "WAITING FOR EMULATOR" :
+                   l.link === "reconnecting" ? "SERIAL RECONNECTING" :
+                   l.ip232 ? "EMULATOR ATTACHED" : "SERIAL READY";
+      const route = l.direction === "outbound" ? "OUTBOUND" : l.caller_port ? "INBOUND :" + l.caller_port :
+                    l.ports && l.ports.length ? "LISTEN :" + l.ports.join(" :") : "NO INBOUND ROUTE";
+      detail.append(span(l.link === "attached" ? "dim" : "warn", link), span("dim", route));
+      if (l.gate) detail.append(span("dim", "GATE " + l.gate.mode.toUpperCase()));
+      if (l.reason && l.reason !== "ready") detail.append(span("dim", l.reason.toUpperCase()));
+      row.append(detail);
+      host.appendChild(row);
     });
-    if (!lines.length) host.append(span("empty", "NO LINES CONFIGURED"));
+    if (!lines.length) host.append(span("empty", "WAITING FOR MODEM"));
   }
-  const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
-  function actBtn(text, cls, fn) { const b = document.createElement("button"); b.type = "button"; b.className = "act" + (cls ? " " + cls : ""); b.textContent = text; b.onclick = fn; return b; }
+  const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+  function actBtn(text, cls, fn, key) { const b = document.createElement("button"); b.type = "button"; b.className = "act" + (cls ? " " + cls : ""); b.textContent = text; b.onclick = fn; b.dataset.focusKey = text + key; return b; }
   const allowIp = (ip) => ask(`ALLOW ${ip}? IT WILL NEVER BE BLOCKED OR RATE LIMITED`, () => act("/api/allow/" + ip, `${ip} ALLOWED`));
   const unallowIp = (ip) => ask(`REMOVE ${ip} FROM THE ALLOWLIST?`, () => act("/api/unallow/" + ip, `${ip} REMOVED FROM THE ALLOWLIST`));
   function renderAllowlist(al) {
     const ul = $("allowlist"); ul.textContent = ""; $("allow-empty").hidden = al.length > 0; $("allow-count").textContent = al.length ? String(al.length) : "";
-    al.forEach((ip) => { const li = document.createElement("li"); li.append(span("ip", ip), actBtn("REMOVE", "", () => unallowIp(ip))); ul.appendChild(li); });
+    al.forEach((ip) => { const li = document.createElement("li"); li.append(span("ip", ip)); if (!readOnly) li.append(actBtn("REMOVE", "", () => unallowIp(ip), ip)); ul.appendChild(li); });
   }
   $("allow-form").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -145,13 +191,14 @@
   function renderCallers(hist, allowed) {
     const host = $("callers"); host.textContent = ""; $("callers-empty").hidden = hist.length > 0;
     hist.forEach((h) => {
-      const pre = document.createElement("pre"); pre.className = "rec";
-      pre.append(span("t", pad(timeOf(h.time), 8) + " " + pad(dateOf(h.time), 10)), " " + pad(h.ip, 16) + " ");
-      pre.append(span("res-" + h.result, pad(h.result.replace("_", " "), 13)));
-      pre.append(" " + pad(h.duration ? fmtDur(h.duration) : "", 5, true) + " ", span("in", pad(h.bytes_in ? fmtBytes(h.bytes_in) : "", 6, true)), " ", span("out", pad(h.bytes_out ? fmtBytes(h.bytes_out) : "", 7, true)), "  ");
-      if (allowed.includes(h.ip)) pre.append(span("allowed", "ALLOWED"));
-      else if (IPV4.test(h.ip)) pre.append(actBtn("ALLOW", "ok", () => allowIp(h.ip)));
-      host.appendChild(pre);
+      const row = document.createElement("div"); row.className = "rec caller";
+      row.append(field("Time", timeOf(h.time), "t"), field("Date", dateOf(h.time), "t"),
+                 field("Caller", h.ip), field("Result", h.result.replace("_", " "), "res-" + h.result),
+                 field("Duration", h.duration ? fmtDur(h.duration) : "—"),
+                 field("In", fmtBytes(h.bytes_in), "in"), field("Out", fmtBytes(h.bytes_out), "out"));
+      if (allowed.includes(h.ip)) row.append(span("allowed", "ALLOWED"));
+      else if (!readOnly && IPV4.test(h.ip)) row.append(actBtn("ALLOW", "ok", () => allowIp(h.ip), h.ip + h.time));
+      host.appendChild(row);
     });
   }
   function renderTraffic(d) {
@@ -168,9 +215,9 @@
   }
   function renderBlocklist(bl, allowed) {
     const ul = $("blocklist"); ul.textContent = ""; $("block-empty").hidden = bl.length > 0; $("block-count").textContent = bl.length ? String(bl.length) : "";
-    $("fkeys").querySelector('[data-f="F9"]').disabled = !bl.some((b) => b.kind === "timed");
+    $("fkeys").querySelector('[data-f="F9"]').disabled = readOnly || !bl.some((b) => b.kind === "timed");
     bl.forEach((b) => { const li = document.createElement("li"); li.append(span("ip", b.ip), span("kind " + b.kind, b.kind === "permanent" ? "PERMANENT" : "TIMED, UNTIL " + timeOf(b.expires)));
-      if (allowed.includes(b.ip)) li.append(span("allowed ok", "ALLOWED ANYWAY")); else li.append(actBtn("ALLOW", "ok", () => allowIp(b.ip)));
+      if (allowed.includes(b.ip)) li.append(span("allowed ok", "ALLOWED ANYWAY")); else if (!readOnly) li.append(actBtn("ALLOW", "ok", () => allowIp(b.ip), b.ip));
       ul.appendChild(li); });
     $("c-blocked").textContent = bl.length;
   }
@@ -184,14 +231,33 @@
     });
   }
   function render(d) {
+    // A snapshot replaces action buttons. Keep focus on the same action.
+    const focused = document.activeElement;
+    const parent = focused.closest("#lines, #callers, #blocklist, #allowlist");
+    const focusKey = parent && focused.dataset.focusKey;
+    if (lastData && lastData.access !== d.access) { location.replace("/"); return; }
     lastData = d;
+    readOnly = d.access === "viewer";
+    $("sysname").textContent = readOnly ? "READ ONLY" : "TCPSER";
+    $("allow-form").hidden = readOnly;
     $("bbs-name").textContent = d.name || "TCPSER CONSOLE"; document.title = (d.name || "tcpser") + " console";
     $("version").textContent = d.version; $("uptime").textContent = fmtUp(d.uptime_s);
     $("c-conn").textContent = d.stats.total_connections; $("c-pass").textContent = d.stats.gate_pass; $("c-fail").textContent = d.stats.gate_fail;
     $("c-drop").textContent = d.stats.dropped; $("c-in").textContent = fmtBytes(d.stats.bytes_in); $("c-out").textContent = fmtBytes(d.stats.bytes_out);
-    const gateText = d.gate.mode.toUpperCase() + (d.gate.mode !== "off" ? ` ${d.gate.timeout}S / BLOCK AFTER ${d.gate.fails}` : "");
-    $("gate").textContent = gateText; $("g-mode").textContent = d.gate.mode.toUpperCase(); $("g-timeout").textContent = d.gate.mode !== "off" ? d.gate.timeout + " S" : "-"; $("g-fails").textContent = d.gate.mode !== "off" ? d.gate.fails + " FAILURES" : "-";
-    $("listen").textContent = ":" + d.listen_port;
+    const mixed = d.lines.some((l) => l.gate && gateDescription(l.gate) !== gateDescription(d.gate));
+    $("gate").textContent = mixed ? "VARIES BY LINE" : gateDescription(d.gate);
+    $("gate-summary").hidden = mixed;
+    $("gate-lines").replaceChildren();
+    if (mixed) for (const l of d.lines) {
+      const row = document.createElement("li");
+      row.textContent = "LINE " + l.id + "  " + gateDescription(l.gate);
+      $("gate-lines").append(row);
+    }
+    $("g-mode").textContent = d.gate.mode.toUpperCase();
+    $("g-timeout").textContent = d.gate.mode !== "off" ? d.gate.timeout + " S" : "-";
+    $("g-fails").textContent = d.gate.mode !== "off" ? d.gate.fails + " FAILURES" : "-";
+    const ports = new Set(d.lines.flatMap((l) => l.ports || []));
+    $("listen").textContent = ":" + (ports.size ? [...ports].join(" :") : d.listen_port);
     $("clock").textContent = dateOf(d.now) + " " + timeOf(d.now);
     // render only what is on screen (plus the cheap bits), the rest on page switch
     if (page === "status") { renderLines(d.lines); renderCharts(d); }
@@ -199,32 +265,105 @@
     if (page === "callers") renderCallers(d.history, allowed);
     if (page === "traffic") renderTraffic(d);
     renderBlocklist(d.blocklist, allowed); renderAllowlist(allowed); renderEvents(d.events);
-    $("fkeys").querySelector('[data-f="F8"]').disabled = !d.lines.some((l) => l.state === "connected");
+    if (focusKey) {
+      const next = Array.from(parent.querySelectorAll("button")).find((b) => b.dataset.focusKey === focusKey);
+      if (next) next.focus({ preventScroll: true });
+    }
+    $("fkeys").querySelector('[data-f="F8"]').disabled = readOnly || !d.lines.some(hasCall);
   }
 
   // ---- transport ---------------------------------------------------------
   function setLink(text, cls) { const e = $("live-text"); e.textContent = text; e.className = cls || ""; }
-  function locked(is) { $("locked").hidden = !is; if (is) setLink("SIGN-ON REQUIRED", "warn"); }
-  async function refresh() {
+  let retry, stopped = false;
+  const post = (path, headers) => fetch(path, {
+    method: "POST", headers: { "X-Requested-With": "tcpser", ...headers }
+  });
+  function stopStream() {
+    clearTimeout(retry);
+    if (es) es.close();
+    es = null;
+  }
+  function lock() {
+    stopStream();
+    stopped = true;
+    if (pendingAsk) answer(false);
+    if (lastData) { location.replace("/"); return; } // discard the previous session and all its data
+    $("console").hidden = true;
+    $("locked").hidden = false;
+    $("sign-host").textContent = location.host;
+    $("token").focus();
+  }
+  $("login").onsubmit = async (e) => {
+    e.preventDefault();
+    const token = $("token"), note = $("login-note"), button = $("login").querySelector("button");
+    button.disabled = true;
+    note.textContent = "Signing in…";
+    try {
+      const r = await post("/api/login", { "X-Tcpser-Token": token.value });
+      if (r.ok) { location.replace("/"); return; }
+      note.textContent = r.status === 401 ? "Token not accepted. Try again." : "Sign-in failed (HTTP " + r.status + ").";
+    } catch (e) { note.textContent = "Sign-in failed. Check the connection and try again."; }
+    finally { token.value = ""; button.disabled = false; token.focus(); }
+  };
+  async function exitConsole() {
+    if (window.__TCPSER_SNAPSHOT__) { msg("SNAPSHOT: NO ACTIVE SESSION"); return; }
+    try {
+      const r = await post("/api/logout");
+      if (!r.ok && r.status !== 401) throw new Error();
+    } catch (e) { msg("SIGN-OUT FAILED. CHECK CONNECTION AND RETRY.", "err"); return; }
+    stopStream();
+    stopped = true;
+    lastData = frozen = null;
+    const link = document.createElement("a");
+    link.href = "/";
+    link.textContent = "Return to console";
+    $("crt").replaceChildren("CONSOLE CLOSED  ", link);
+    link.focus();
+  }
+  function reconnect() {
+    if (stopped) return;
+    stopStream();
+    setLink("RECONNECTING", "warn");
+    retry = setTimeout(refresh, 3000);
+  }
+  function connect() {
+    if (es || stopped) return;
+    const stream = es = new EventSource("/api/events");
+    stream.addEventListener("status", (ev) => {
+      if (stream !== es) return;
+      try { render(JSON.parse(ev.data)); setLink("LIVE", "ok"); }
+      catch (e) { reconnect(); }
+    });
+    stream.onerror = () => { if (es === stream) reconnect(); };
+  }
+  async function refresh(manual) {
+    if (stopped) return;
     if (window.__TCPSER_SNAPSHOT__) { if (lastData) render(lastData); return; }
-    try { const r = await fetch("/api/status"); if (r.status === 401) { locked(true); return; } if (r.ok) { render(await r.json()); locked(false); } } catch (e) { /* down */ }
+    clearTimeout(retry);
+    try {
+      const r = await fetch("/api/status", { cache: "no-store" });
+      if (r.status === 401) { if (!stopped) lock(); return; }
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const data = await r.json();
+      if (stopped) return;
+      render(data);
+      if (manual === true) msg("REFRESHED");
+      connect();
+    } catch (e) {
+      if (stopped) return;
+      msg("REFRESH FAILED. RETRYING…", "err");
+      reconnect();
+    }
   }
   { const p = pref("page"); showPage(PAGES.includes(p) ? p : "status", false); }
   if (window.__TCPSER_SNAPSHOT__) { render(window.__TCPSER_SNAPSHOT__); setLink("SNAPSHOT", "warn"); msg("STATIC SNAPSHOT. ACTIONS ARE INERT. F2/F3/F4/F6 OR 1-4 SWITCH SCREENS."); }
-  else {
-    const connect = () => {
-      if (es) es.close();
-      es = new EventSource("/api/events");
-      es.addEventListener("status", (ev) => { setLink("LIVE", "ok"); locked(false); try { render(JSON.parse(ev.data)); } catch (e) { /* torn frame */ } });
-      es.onopen = () => setLink("LIVE", "ok");
-      es.onerror = () => { setLink("RECONNECTING", "warn"); fetch("/api/status").then((r) => { if (r.status === 401) { locked(true); es.close(); } }).catch(() => {}); };
-    };
-    refresh(); connect();
-  }
-  async function act(path, okText) {
+  else refresh();
+  async function act(path, okText, headers) {
     if (window.__TCPSER_SNAPSHOT__) { msg("SNAPSHOT: ACTION NOT SENT", "err"); return; }
     try {
-      const r = await fetch(path, { method: "POST", headers: { "X-Requested-With": "tcpser" } });
+      const r = await post(path, headers);
+      if (r.status === 401) { lock(); return; }
+      if (r.status === 409) { msg("CALL CHANGED. HANGUP CANCELLED.", "err"); refresh(); return; }
       if (!r.ok) throw new Error(r.status + " " + r.statusText);
       msg(okText); refresh();
     } catch (e) { msg("ACTION FAILED: " + e.message, "err"); }
@@ -233,20 +372,32 @@
   // ---- function keys -----------------------------------------------------
   function fkey(k) {
     if (PAGE_KEYS[k]) { showPage(PAGE_KEYS[k], true); msg(""); return; }
-    if (k === "F5") { msg("REFRESHED"); refresh(); return; }
+    if (k === "F5") { refresh(true); return; }
     if (k === "F7") { const cur = document.documentElement.getAttribute("data-phosphor") || "color"; const next = PHOS[(PHOS.indexOf(cur) + 1) % PHOS.length]; setPhosphor(next, true); msg("PALETTE: " + next.toUpperCase()); return; }
-    if (k === "F8") { const l = lastData && lastData.lines.find((x) => x.state === "connected"); if (!l) { msg("NO CALLER ONLINE", "err"); return; } ask(`HANG UP LINE ${l.id} (${l.peer})?`, () => act(`/api/line/${l.id}/hangup`, `LINE ${l.id} HUNG UP`)); return; }
+    if (readOnly && (k === "F8" || k === "F9")) { msg("READ-ONLY SESSION"); return; }
+    if (k === "F8") {
+      const online = lastData ? lastData.lines.filter(hasCall) : [];
+      if (online.length === 0) msg("NO CALLER ONLINE", "err");
+      else if (online.length === 1) hangup(online[0]);
+      else {
+        showPage("status", true);
+        $("lines").querySelector("button").focus();
+        msg("SELECT HANG UP ON THE LINE YOU WANT TO DISCONNECT.");
+      }
+      return;
+    }
     if (k === "F9") { if (!lastData || !lastData.blocklist.some((b) => b.kind === "timed")) { msg("NO TIMED BLOCKS", "err"); return; } ask("CLEAR ALL TIMED BLOCKS?", () => act("/api/unblock", "TIMED BLOCKS CLEARED")); return; }
     if (k === "F10") { if (!window.__TCPSER_SNAPSHOT__) location.href = "/metrics"; else msg("SNAPSHOT: NO METRICS ENDPOINT", "err"); return; }
-    if (k === "F12") { ask("EXIT THE CONSOLE?", () => { $("crt").textContent = ""; document.body.style.background = "#000"; }); }
+    if (k === "F12") { ask("EXIT AND SIGN OUT OF THIS CONSOLE?", exitConsole); }
   }
   document.querySelectorAll(".fkeys button").forEach((b) => { b.onclick = () => fkey(b.dataset.f); const t = b.textContent.split("="); b.textContent = ""; const k = document.createElement("b"); k.textContent = t[0] + "="; b.append(k, t[1] || ""); });
   document.addEventListener("keydown", (e) => {
+    if (stopped || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
     if (e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
     if (pendingAsk !== null) { if (e.key === "y" || e.key === "Y") { e.preventDefault(); answer(true); } else if (e.key === "n" || e.key === "N" || e.key === "Escape") { e.preventDefault(); answer(false); } return; }
     if (PAGE_KEYS[e.key] || /^F(5|7|8|9|10|12)$/.test(e.key)) { e.preventDefault(); fkey(e.key); }
   });
-  document.querySelectorAll(".opt[data-mode]").forEach((b) => b.onclick = () => { mode = b.dataset.mode; document.querySelectorAll(".opt[data-mode]").forEach((x) => x.classList.toggle("on", x === b)); if (lastData) renderTraffic(lastData); });
+  document.querySelectorAll(".opt[data-mode]").forEach((b) => b.onclick = () => { mode = b.dataset.mode; document.querySelectorAll(".opt[data-mode]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); if (lastData) renderTraffic(lastData); });
   $("pause").onclick = () => { paused = !paused; frozen = paused && lastData ? lastData.traffic : null; $("pause").setAttribute("aria-pressed", String(paused)); $("pause").textContent = paused ? "RELEASE" : "HOLD"; msg(paused ? "TRAFFIC FEED ON HOLD" : ""); if (lastData) renderTraffic(lastData); };
   window.addEventListener("resize", () => { if (lastData && page === "status") renderCharts(lastData); });
 })();

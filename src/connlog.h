@@ -10,7 +10,7 @@
 #define CONNLOG_NO_ANSWER  "NO_ANSWER"
 #define CONNLOG_HANGUP     "HANGUP"
 
-void connlog_init(const char *path);
+int connlog_init(void);
 void connlog_set_path(const char *path);      /* remember only, no file I/O (check mode) */
 const char *connlog_get_path(void);           /* NULL when disabled */
 void connlog_event(const char *ip, const char *result);

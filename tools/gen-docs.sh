@@ -13,9 +13,8 @@
 set -eu
 BIN=${1:-./tcpser}
 MODE=${2:-}
-TMP=${TMPDIR:-/tmp}/tcpser-gen-docs.$$
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/tcpser-gen-docs.XXXXXXXX")
 trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$TMP"
 
 # splice BEGIN..END markers in FILE with the contents of BODY
 splice() {   # file begin end body   (markers via ENVIRON: awk -v would eat the backslash in .\")
@@ -35,6 +34,14 @@ splice man/tcpser.1 '.\" options:begin' '.\" options:end' "$TMP/man" > "$TMP/tcp
 splice docs/configuration.md '<!-- options:begin -->' '<!-- options:end -->' "$TMP/md" > "$TMP/c1.md"
 { echo '```ini'; cat "$TMP/conf"; echo '```'; } > "$TMP/conf.md"
 splice "$TMP/c1.md" '<!-- template:begin -->' '<!-- template:end -->' "$TMP/conf.md" > "$TMP/configuration.md"
+
+# Release metadata lives outside the generated tables.
+version=$("$BIN" version | awk 'NR == 1 {print $2}')
+test -n "$version"
+sed -E "s/(alt=\"Version |badge\\/version-)[0-9]+\\.[0-9]+\\.[0-9]+/\\1$version/g" "$TMP/README.md" > "$TMP/badge"
+mv "$TMP/badge" "$TMP/README.md"
+sed -E "/^\\.TH TCPSER /s/tcpser [0-9]+\\.[0-9]+\\.[0-9]+/tcpser $version/" "$TMP/tcpser.1" > "$TMP/title"
+mv "$TMP/title" "$TMP/tcpser.1"
 
 rc=0
 for pair in "README.md $TMP/README.md" "man/tcpser.1 $TMP/tcpser.1" "docs/configuration.md $TMP/configuration.md"; do

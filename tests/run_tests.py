@@ -10,7 +10,11 @@ Each test starts its own tcpser in ip232 mode (-v = fake C64 side, -p = caller
 side) on free loopback ports, drives both ends with sockets, and asserts on the
 byte streams. The pty test needs a pty (macOS/Linux) and is skipped elsewhere.
 """
+import base64
+import http.client
+import json
 import os
+from pathlib import Path
 import re
 import select
 import shutil
@@ -20,6 +24,12 @@ import subprocess
 import sys
 import tempfile
 import time
+
+# Do not inherit a live console configuration or bind test modems to the LAN.
+for key in list(os.environ):
+    if key.startswith("TCPSER_"):
+        del os.environ[key]
+os.environ["TCPSER_LISTEN_BIND"] = "127.0.0.1"
 
 BIN = sys.argv[1] if len(sys.argv) > 1 else "./tcpser"
 VERBOSE = "-v" in sys.argv[2:]
@@ -60,6 +70,26 @@ def rd(sock, timeout=1.5, until=None):
         except OSError:
             break
     return out
+
+
+def expect_closed(sock):
+    # A timeout is a failure, even when no more payload arrived.
+    sock.settimeout(3)
+    try:
+        while sock.recv(4096):
+            pass
+    except ConnectionResetError:
+        pass
+
+
+def web(port, path, method="GET", headers=None):
+    con = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        con.request(method, path, headers=headers or {})
+        r = con.getresponse()
+        return r.status, r.headers, r.read()
+    finally:
+        con.close()
 
 
 def wait_port(port, timeout=5.0):
@@ -134,18 +164,29 @@ class Server:
     def alive(self):
         return self.p.poll() is None
 
-    def stop(self):
+    def stop(self, expect_carrier_loss=None):
+        timed_out = False
+        received = b""
         if self.p.poll() is None:
             self.p.terminate()
+            # Measure the modem's response independently of process teardown.
+            # TSan can defer SIGTERM until select wakes, then spend several
+            # seconds finishing its reports after main has returned.
+            if expect_carrier_loss is not None:
+                received = rd(expect_carrier_loss, 3.5, until=b"NO CARRIER")
             try:
-                self.p.wait(5)
+                self.p.wait(10 if "TSAN_OPTIONS" in os.environ or "tsan" in BIN else 5)
             except subprocess.TimeoutExpired:
+                timed_out = True
                 self.p.kill()
                 self.p.wait()
         self.errf.close()
         err = self.stderr()
         if SAN_RE.search(err) or SAN_RE.search(self.logtext()):
             raise AssertionError("sanitizer report:\n" + err.decode(errors="replace")[-3000:])
+        assert not timed_out, "tcpser did not exit after SIGTERM"
+        if expect_carrier_loss is not None:
+            assert b"NO CARRIER" in received, f"missing NO CARRIER on shutdown: {received!r}"
         return self.p.returncode
 
 
@@ -161,7 +202,8 @@ def test(name):
                 RESULTS.append((name, False, str(e), time.time() - t0))
                 print(f"  FAIL  {name}: {e}")
                 print(f"        (server log/stderr in {LAST_TMP})")
-        run.__name__ = name
+        run.__name__ = fn.__name__
+        run.__doc__ = name
         TESTS.append(run)
         return fn
     return deco
@@ -203,8 +245,7 @@ def t_session():
         r += rd(v, 0.8)
         # Hayes: ATH from online command mode answers one OK and nothing else
         assert r.count(b"OK") == 1 and b"NO CARRIER" not in r, f"ATH0 got {r!r}"
-        tail = rd(c, 1.0)
-        assert tail == b"" or b"NO CARRIER" in tail or True  # caller socket closes
+        expect_closed(c)
         v.close(); c.close()
         assert srv.alive()
     finally:
@@ -253,6 +294,8 @@ def t_screen_files():
 def t_pw_gate():
     srv = Server("-k", "secret", "-F", "2", "-W", "5", "-I")
     try:
+        blocks = Path(srv.tmp, "blocklist")
+        blocks.write_text("# existing entries\n192.0.2.1")
         v = srv.vice()
         # two failed connections; tcpser also rate-limits one IP to one attempt per
         # 5 s, so space them out or the second one is dropped BEFORE the gate and
@@ -271,6 +314,7 @@ def t_pw_gate():
             time.sleep(5.5)
         assert b"RING" not in rd(v, 0.5), "RING without a correct password"
         assert b"Pre-connect gate failed" in srv.logtext(), "gate failures were not registered"
+        assert blocks.read_text() == "# existing entries\n192.0.2.1\n127.0.0.1\n"
         # third connection: should be blocked (closed without a prompt)
         c = srv.caller()
         r = rd(c, 1.5)
@@ -327,17 +371,19 @@ def t_web():
         r = http("/app.js")
         assert r.startswith(b"HTTP/1.1 200") and b"javascript" in r.split(b"\r\n\r\n")[0], r[:200]
         r = http("/?token=tok123")
-        assert r.startswith(b"HTTP/1.1 302") and b"Set-Cookie: tcpser_dash=tok123" in r and b"HttpOnly" in r, r[:300]
+        assert r.startswith(b"HTTP/1.1 302") and b"Set-Cookie: tcpser_dash=" in r and b"HttpOnly" in r, r[:300]
+        cookie = r.split(b"Set-Cookie: ", 1)[1].split(b";", 1)[0]
+        assert b"tok123" not in cookie
         r = http("/?token=wrong")
         assert r.startswith(b"HTTP/1.1 401"), r[:60]
-        r = http_raw(b"GET /api/status HTTP/1.1\r\nHost: x\r\nCookie: a=b; tcpser_dash=tok123\r\n\r\n")
+        r = http_raw(b"GET /api/status HTTP/1.1\r\nHost: x\r\nCookie: a=b; " + cookie + b"\r\n\r\n")
         assert r.startswith(b"HTTP/1.1 200"), "cookie auth failed: " + repr(r[:80])
         # actions: POST needs auth + the X-Requested-With header
-        r = http_raw(b"POST /api/unblock HTTP/1.1\r\nHost: x\r\nCookie: tcpser_dash=tok123\r\n\r\n")
+        r = http_raw(b"POST /api/unblock HTTP/1.1\r\nHost: x\r\nCookie: " + cookie + b"\r\n\r\n")
         assert r.startswith(b"HTTP/1.1 403"), r[:60]
-        r = http_raw(b"POST /api/unblock HTTP/1.1\r\nHost: x\r\nCookie: tcpser_dash=tok123\r\nX-Requested-With: tcpser\r\n\r\n")
+        r = http_raw(b"POST /api/unblock HTTP/1.1\r\nHost: x\r\nCookie: " + cookie + b"\r\nX-Requested-With: tcpser\r\n\r\n")
         assert r.startswith(b"HTTP/1.1 200") and b'"ok":true' in r, r[:120]
-        r = http_raw(b"POST /api/line/7/hangup HTTP/1.1\r\nHost: x\r\nCookie: tcpser_dash=tok123\r\nX-Requested-With: tcpser\r\n\r\n")
+        r = http_raw(b"POST /api/line/7/hangup HTTP/1.1\r\nHost: x\r\nCookie: " + cookie + b"\r\nX-Requested-With: tcpser\r\n\r\n")
         assert r.startswith(b"HTTP/1.1 404"), r[:60]
         s = socket.create_connection(("127.0.0.1", wport))
         s.sendall(b"GARBAGE\r\n\r\n")
@@ -764,7 +810,7 @@ def t_max_session():
         r = strip232(rd(v, 75.0, until=b"NO CARRIER"))
         took = time.time() - t0
         assert b"NO CARRIER" in r and 50 < took < 70, f"-m 1: {r!r} after {took:.0f}s"
-        assert rd(c, 2.0) == b"" or True
+        expect_closed(c)
         c.close()
     finally:
         srv.stop()
@@ -988,13 +1034,307 @@ def t_ip232_attach():
         v = srv.vice()
         r = rd(v, 1.5)
         assert b"\xff\x01" in r, f"no DCD-on code after attach with &C0: {r!r}"
+        v.sendall(b"\xff")  # emulator leaves halfway through an escape
         v.close(); time.sleep(0.5)
         v = srv.vice()
         r = rd(v, 1.5)
         assert b"\xff\x01" in r, f"no DCD-on code after re-attach: {r!r}"
+        v.sendall(b"AT\r")
+        assert b"OK" in rd(v, until=b"OK"), "previous emulator swallowed first byte"
     finally:
         srv.stop()
 
+
+
+@test("preflight: bindings, modem assignments, credentials and reported speed")
+def t_preflight():
+    def check(*args):
+        return subprocess.run([BIN, "check", *args], capture_output=True, timeout=5,
+                              env=dict(os.environ, GATE_TEST="g" * 64))
+    for value in ("0", "65536", "abc", ":123", "127.0.0.1:", "localhost:99oops"):
+        assert check("-v", value).returncode == 2, value
+    for args in (["-p", "6400:1"], ["-p", "6400:0,3"], ["-p", "6400:bad"], ["-p", "1:"],
+                 ["-p", "1:0,,0"], ["-p", "1:-1"], ["-p", "1", "-p", "1"],
+                 ["--listen-bind", "abc"], ["--ip232-bind", "invalid"], ["-Z"],
+                 ["-H", "80", "--web-bind", "bad"], ["-H", "80", "--web-bind", "0.0.0.0"],
+                 ["-H", "80", "--web-traffic"], ["-H", "80", "--web-token", "x" * 128],
+                 ["-H", "80", "--web-bind", "0.0.0.0", "--web-token", "ok", "--web-traffic"],
+                 ["--allowlist", "relative"], ["--blocklist", "/tmp"], ["-e", "https://example.org/\n"],
+                 ["-k", "env:GATE_TEST"], ["-k", "bad\ncode"], ["-O", "."], ["-Y", "."]):
+        r = check("-v", "123", *args)
+        assert r.returncode == 2 and b"g" * 64 not in r.stderr, (args, r.stderr)
+    r = check("-v", "localhost:123", "-S", "2400", "-p", "6400:0",
+              "-H", "80", "--web-bind", "0.0.0.0", "--web-token", "test-token")
+    assert r.returncode == 0 and b"test-token" not in r.stdout, r.stderr
+    for text in (b"127.0.0.1:6400", b"127.0.0.1:123", b"CONNECT says 2400"):
+        assert text in r.stdout, r.stdout
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = Path(tmp, "privacy.conf")
+        cfg.write_text("web = 8080\nweb-traffic = no\n[line]\nip232 = 25232\n")
+        env = dict(os.environ, TCPSER_DASH_TRAFFIC="1", TCPSER_DASH_TOKEN="demo")
+        def mode(*args):
+            result = subprocess.run([BIN, "check", *args], env=env, capture_output=True, timeout=5)
+            assert result.returncode == 0, result.stderr
+            return result.stdout
+        assert b"web metadata only" in mode("--config", str(cfg))
+        assert b"web metadata only" in mode("--web-traffic", "--config", str(cfg))
+        assert b"web payload previews ON" in mode("--config", str(cfg), "--web-traffic")
+        env["TCPSER_DASH_TRAFFIC"] = "typo"
+        assert b"web metadata only" in mode("-v", "25232", "-H", "8080")
+
+
+@test("console sign-in, session cookie, HEAD events, sign-out and private gate input")
+def t_signin():
+    port = free_port()
+    token = "Test-Dashboard-Token"
+    srv = Server("-H", str(port), "--web-traffic", "-k", "env:GATE_TEST", "-t", "i",
+                 env={"TCPSER_DASH_TOKEN": token, "GATE_TEST": "MyGatePass"})
+    try:
+        auth = {"X-Tcpser-Token": token}
+        assert web(port, "/api/login", "POST", auth)[0] == 403
+        auth["X-Requested-With"] = "tcpser"
+        wrong = dict(auth, **{"X-Tcpser-Token": "wrong"})
+        assert web(port, "/api/login", "POST", wrong)[0] == 401
+        code, hdr, body = web(port, "/api/login", "POST", auth)
+        assert code == 204 and not body
+        cookie = hdr["Set-Cookie"]
+        assert "HttpOnly" in cookie and "SameSite=Strict" in cookie and "Max-Age" not in cookie
+        user = {"Cookie": cookie.split(";")[0], "X-Requested-With": "tcpser"}
+        assert web(port, "/api/events", "HEAD", user)[0] == 200
+        assert web(port, "/metrics", headers=auth)[0] == 200
+        with srv.vice() as v, srv.caller() as c:
+            c.sendall(b"MyGatePass\r")
+            assert b"RING" in rd(v, 4, until=b"RING")
+            code, _, data = web(port, "/api/status", headers=user)
+            assert code == 200
+            snap = json.loads(data)
+            assert snap["traffic_content"] and snap["stats"]["gate_pass"] == 1
+            assert not [t for t in snap["traffic"] if t["dir"] == "in" and base64.b64decode(t["raw"])]
+            assert b"MyGatePass" not in srv.logtext() and token.encode() not in srv.logtext()
+            action = "/api/line/0/hangup"
+            user["X-Tcpser-Call"] = "old-call"
+            assert web(port, action, "POST", user)[0] == 409
+            user["X-Tcpser-Call"] = snap["lines"][0]["call_id"]
+            assert web(port, action, "POST", user)[0] == 200
+            expect_closed(c)
+        code, hdr, _ = web(port, "/api/logout", "POST", user)
+        assert code == 204 and "Max-Age=0" in hdr["Set-Cookie"]
+        assert web(port, "/api/status", headers=user)[0] == 401
+    finally:
+        srv.stop()
+
+
+@test("stats and CSV survive a headless restart, including history order and byte counts")
+def t_persistence():
+    with tempfile.TemporaryDirectory() as tmp:
+        stats, csv = Path(tmp, "stats"), Path(tmp, "calls.csv")
+        stats.write_text("connections=9\nhistory=192.0.2.2,200,202,2,3,4,5\nhistory=192.0.2.1,100,101,1,3,3,4\n")
+        for _ in range(2):
+            srv = Server("-Y", str(stats), "-O", str(csv), "-i", "S0=1")
+            try:
+                assert os.stat(srv.log).st_mode & 0o077 == 0
+                with srv.vice() as v, srv.caller() as c:
+                    assert b"CONNECT" in rd(v, 3, until=b"CONNECT")
+                    c.sendall(b"hello")
+                    assert b"hello" in rd(v, until=b"hello")
+                    v.sendall(b"world")
+                    assert b"world" in rd(c, until=b"world")
+                    c.close()
+                    assert b"NO CARRIER" in rd(v, 4, until=b"NO CARRIER")
+            finally:
+                assert srv.stop() == 0
+        data = stats.read_text()
+        assert "connections=11\n" in data and data.index("192.0.2.2") < data.index("192.0.2.1"), data
+        assert all(path.stat().st_mode & 0o077 == 0 for path in (stats, csv))
+        rows = csv.read_text().splitlines()
+        ends = [r for r in rows if ",HANGUP," in r]
+        assert len(ends) == 2 and all(r.endswith(",5,5") for r in ends), rows
+        assert sum(r.startswith("timestamp,") for r in rows) == 1, rows
+
+
+@test("second line inherits auto-answer, and explicit port routing reaches only that modem")
+def t_multiline():
+    v2, c2 = free_port(), free_port()
+    srv = Server("-i", "S0=1", "-v", str(v2), "-p", f"{c2}:1")
+    try:
+        with srv.vice() as first, socket.create_connection(("127.0.0.1", v2)) as second:
+            with socket.create_connection(("127.0.0.1", c2)) as caller:
+                assert b"CONNECT" in rd(second, 4, until=b"CONNECT"), "init string not inherited"
+                assert b"RING" not in rd(first, 0.3)
+    finally:
+        srv.stop()
+
+
+@test("default config, automatic preflight, overlapping listeners and doctor")
+def t_startup():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        local, other = base / "tcpser.conf", base / "override.conf"
+        log, csv = base / "launch.log", base / "calls.csv"
+        caller, emulator = free_port(), free_port()
+        prefix = f"log-file = {log}\nconnlog = {csv}\nlisten = {caller}\n"
+        local.write_text(prefix + f"[line]\nip232 = {emulator}\n")
+        other.write_text(prefix + f"web = {caller}\n[line]\nip232 = {emulator}\n")
+        def run(*args, **env):
+            return subprocess.run([os.path.abspath(BIN), *args], cwd=tmp, capture_output=True,
+                                  env=dict(os.environ, **env), timeout=5)
+        for args in ([], ["check"], ["check", "--config", str(local)]):
+            result = run(*args)
+            assert result.returncode == 0 and b"configuration is valid" in result.stdout, result
+        r = run(TCPSER_CONFIG=str(other))
+        assert r.returncode == 2 and b"overlaps" in r.stderr, r
+        assert run(TCPSER_CONFIG=str(base / "missing.conf")).returncode == 2
+        for args in (["--config", str(other)], ["--config", str(local), "-H", str(emulator)],
+                     ["-v", "127.0.0.1:1234", "--listen-bind", "0.0.0.0", "-p", "1234"],
+                     ["-v", "1234", "-v", "1234"], ["-v", "1234", "-Y", str(csv), "-O", str(csv)]):
+            r = run(*args)
+            assert r.returncode == 2, (args, r)
+        assert not log.exists() and not csv.exists()
+        assert run("check", "-v", "127.0.0.2:1234", "-p", "1234").returncode == 0
+        assert run("doctor").returncode == 0
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", caller))
+            sock.listen()
+            assert run().returncode == 0  # default check never binds
+            r = run("doctor")
+            assert r.returncode == 1 and b"1 issue" in r.stdout, r
+        assert run("doctor", "-d", str(base / "missing")).returncode == 1
+        assert not log.exists() and not csv.exists()
+        local.write_text("")
+        assert run().returncode == 2
+
+
+def wait_line(port, index, state, link=None):
+    until = time.monotonic() + 4
+    lines = []
+    while time.monotonic() < until:
+        status, _, body = web(port, "/api/status")
+        assert status == 200
+        lines = json.loads(body)["lines"]
+        for line in lines:
+            if line["id"] == index and line["state"] == state and (link is None or line["link"] == link):
+                return line
+        time.sleep(0.05)
+    raise AssertionError(f"line {index} did not reach {state}/{link}: {lines}")
+
+
+@test("line state: gate, ring, answer, shutdown, per-line routes and metrics")
+def t_line_phases():
+    port, modem2, caller2 = free_port(), free_port(), free_port()
+    with tempfile.TemporaryDirectory() as tmp:
+        csv, stats = Path(tmp, "calls.csv"), Path(tmp, "stats")
+        srv = Server("-H", str(port), "-O", str(csv), "-Y", str(stats), "-x",
+                     "-v", str(modem2), "--no-gate", "-p", f"{caller2}:1")
+        try:
+            a = wait_line(port, 0, "idle", "waiting")
+            b = wait_line(port, 1, "idle", "waiting")
+            assert a["gate"]["mode"] == "backspace" and b["gate"]["mode"] == "off"
+            assert a["ports"] == [srv.cport] and b["ports"] == [srv.cport, caller2], (a, b)
+            with srv.vice() as v, srv.caller() as c:
+                gate = wait_line(port, 0, "gating", "attached")
+                assert gate["caller_port"] == srv.cport and not gate["dcd"]
+                assert gate["direction"] == "inbound" and gate["since"] is None
+                c.sendall(b"\x14\x14")
+                assert b"RING" in rd(v, 3, until=b"RING")
+                ring = wait_line(port, 0, "ringing")
+                assert not ring["dcd"] and ring["since"] is None and ring["session_s"] == 0
+                assert ",CONNECTED," not in csv.read_text()
+                metrics = web(port, "/metrics")[2]
+                assert b'tcpser_line_state{line="0",state="ringing"} 1' in metrics
+                assert b'tcpser_line_connected{line="0"} 0' in metrics
+                assert b'tcpser_line_attached{line="1"} 0' in metrics
+                v.sendall(b"ATA\r")
+                assert b"CONNECT" in rd(v, 3, until=b"CONNECT")
+                online = wait_line(port, 0, "connected")
+                assert online["dcd"] and online["since"] and online["call_id"] == ring["call_id"] == gate["call_id"]
+                c.sendall(b"hello")
+                assert b"hello" in rd(v, 2, until=b"hello")
+                rc = srv.stop(expect_carrier_loss=v)
+                assert rc == 0, f"shutdown returned {rc}"
+            events = [row.split(",")[2] for row in csv.read_text().splitlines()[1:]]
+            assert events == ["GATE_PASS", "CONNECTED", "HANGUP"], events
+            assert "history=127.0.0.1," in stats.read_text()
+        finally:
+            srv.stop()
+
+
+@test("line state: outbound dial, forced DCD, remote hangup and emulator detach")
+def t_outbound_status():
+    port = free_port()
+    srv = Server("-H", str(port), "-i", "&C0")
+    try:
+        with socket.socket() as dest, srv.vice() as v:
+            dest.bind(("127.0.0.1", 0))
+            dest.listen(1)
+            dest.settimeout(6)
+            assert wait_line(port, 0, "idle", "attached")["dcd"]
+            v.sendall(b"ATS8=1\r")
+            assert b"OK" in rd(v, 2, until=b"OK")
+            v.sendall(b"ATDT,127.0.0.1:%d\r" % dest.getsockname()[1])
+            dialing = wait_line(port, 0, "dialing")
+            assert dialing["direction"] == "outbound" and dialing["peer"] is None
+            with dest.accept()[0]:
+                assert b"CONNECT" in rd(v, 3, until=b"CONNECT")
+                line = wait_line(port, 0, "connected")
+                assert line["direction"] == "outbound" and line["caller_port"] is None
+                assert line["peer"] == "127.0.0.1"
+            assert b"NO CARRIER" in rd(v, 3, until=b"NO CARRIER")
+            assert wait_line(port, 0, "idle")["peer"] is None
+        wait_line(port, 0, "idle", "waiting")
+    finally:
+        srv.stop()
+
+
+@test("viewer sessions hide traffic and reject actions, logout revokes a live stream")
+def t_viewer():
+    port = free_port()
+    token = "sample-operator"
+    viewer = "sample-viewer"
+    env = {"TCPSER_DASH_TOKEN": token, "TCPSER_DASH_VIEW_TOKEN": viewer}
+    for owner in ("", viewer):
+        result = subprocess.run([BIN, "check", "-v", "25232", "-H", str(port)], capture_output=True,
+                                env=dict(os.environ, TCPSER_DASH_VIEW_TOKEN=viewer, TCPSER_DASH_TOKEN=owner))
+        assert result.returncode == 2 and viewer.encode() not in result.stderr
+    srv = Server("-H", str(port), "--web-traffic", "-i", "S0=1", env=env)
+    def login(value):
+        headers = {"X-Requested-With": "tcpser", "X-Tcpser-Token": value}
+        code, h, _ = web(port, "/api/login", "POST", headers)
+        assert code == 204
+        cookie = h["Set-Cookie"].split(";")[0]
+        assert re.fullmatch(r"tcpser_dash=[0-9a-f]{64}", cookie)
+        return {"Cookie": cookie, "X-Requested-With": "tcpser"}
+    try:
+        admin, view = login(token), login(viewer)
+        assert admin != view and view != login(viewer)
+        assert web(port, "/api/status", headers={"Cookie": "tcpser_dash=" + token})[0] == 401
+        with srv.vice() as v, srv.caller() as c:
+            assert b"CONNECT" in rd(v, 3, until=b"CONNECT")
+            c.sendall(b"hello")
+            assert b"hello" in rd(v, until=b"hello")
+            full = json.loads(web(port, "/api/status", headers=admin)[2])
+            limited = json.loads(web(port, "/api/status", headers=view)[2])
+            assert full["access"] == "operator" and any(t["raw"] for t in full["traffic"])
+            assert limited["access"] == "viewer" and not limited["traffic_content"]
+            assert limited["traffic"] and all(t["raw"] is None for t in limited["traffic"])
+            assert web(port, "/metrics", headers={"X-Tcpser-Token": viewer})[0] == 200
+            for path in ("/api/unblock", "/api/line/0/hangup", "/api/allow/192.0.2.3", "/api/unallow/192.0.2.3"):
+                assert web(port, path, "POST", view)[0] == 403
+            stream = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            stream.request("GET", "/api/events", headers=view)
+            response = stream.getresponse()
+            assert response.status == 200
+            event = response.readline()
+            while event and not event.startswith(b"data: "):
+                event = response.readline()
+            assert json.loads(event[6:])["access"] == "viewer"
+            assert web(port, "/api/logout", "POST", view)[0] == 204
+            assert web(port, "/metrics", headers=view)[0] == 401
+            assert not response.read().strip(), "a revoked stream received further events"
+            stream.close()
+            assert web(port, "/api/status", headers=admin)[0] == 200
+    finally:
+        srv.stop()
 
 
 if __name__ == "__main__":
@@ -1006,6 +1346,8 @@ if __name__ == "__main__":
         if only and only.lower() not in t.__name__.lower() and only.lower() not in str(t.__doc__ or "").lower():
             continue
         t()
+    if not RESULTS:
+        sys.exit(f"No tests matched TEST_FILTER={only!r}")
     failed = [r for r in RESULTS if not r[1]]
     print(f"\n{len(RESULTS)-len(failed)}/{len(RESULTS)} passed")
     sys.exit(1 if failed else 0)

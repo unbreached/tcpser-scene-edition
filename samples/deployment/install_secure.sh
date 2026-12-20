@@ -134,9 +134,15 @@ fi
 # Install data files
 log "Installing data files..."
 if [[ -d "data" ]]; then
-    cp data/*.seq "$DATA_DIR/" 2>/dev/null || true
-    cp data/tcpser.blocklist "$DATA_DIR/" 2>/dev/null || true
-    chmod 644 "$DATA_DIR"/* 2>/dev/null || true
+    for src in data/*.seq data/tcpser.blocklist; do
+        [[ -f "$src" ]] || continue
+        dest="$DATA_DIR/${src##*/}"
+        if [[ -e "$dest" || -L "$dest" ]]; then
+            log "Keeping existing $dest"
+            continue
+        fi
+        install -o root -g "$TCPSER_GROUP" -m 644 "$src" "$dest"
+    done
 fi
 
 # Set up permissions
@@ -196,7 +202,7 @@ if [[ ! -f "$CONFIG_DIR/tcpser.env" || "$FORCE" == "1" ]]; then
 # Environment for the tcpser systemd service (EnvironmentFile=).
 # Uncomment and set what you need. Mode 0640 root:tcpser.
 
-# Protect the web dashboard (http://127.0.0.1:8080/?token=...):
+# Protect the web dashboard (http://127.0.0.1:8080/):
 #TCPSER_DASH_TOKEN=change-me
 
 # Expose the dashboard beyond localhost ONLY behind nginx+TLS (see samples/nginx):
@@ -271,7 +277,7 @@ echo "  sudo systemctl status $SERVICE_NAME"
 echo "  sudo journalctl -u $SERVICE_NAME -f"
 echo
 echo -e "${YELLOW}Web Dashboard:${NC}"
-echo "  http://127.0.0.1:8080/   (add ?token=... if TCPSER_DASH_TOKEN is set)"
+echo "  http://127.0.0.1:8080/   (sign in if TCPSER_DASH_TOKEN is set)"
 echo
 echo -e "${YELLOW}Logs:${NC}"
 echo "  $LOG_DIR/"

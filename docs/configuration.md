@@ -39,10 +39,11 @@ command-line flags propagate to later `-d`/`-v`.
 # Everything before the first [line] section is global. Each [line] section
 # is one modem and needs `device = /dev/...` or `ip232 = PORT`; settings in
 # a [line] apply to that line and carry over to the next one unless changed.
-# Command-line flags are applied after this file and override it.
+# Put command-line overrides after --config FILE.
 # Secrets: use `password = env:VAR` and the environment for web-token.
 
 listen      = 6400
+#listen-bind = 127.0.0.1  # local callers only
 log-level   = 4
 #log-file   = /var/log/tcpser/tcpser.log
 #connlog    = /var/log/tcpser/connections.csv
@@ -79,24 +80,53 @@ watchdog      = 120
 
 ## Checking a configuration
 
+All launches run preflight once, before log files, serial devices and
+listeners open. An invalid setting exits with status 2. Run `tcpser`
+with no arguments for a check-only preview. `tcpser check` and
+`tcpser doctor` use the same search when no options are given.
+
+1. If `TCPSER_CONFIG` names a file, use it. A missing file is an error.
+2. Otherwise try `./tcpser.conf`, `/etc/tcpser/tcpser.conf` and
+   `/usr/local/etc/tcpser/tcpser.conf` in that order. The first existing
+   file wins. An invalid file stops the search.
+3. With no file, `tcpser` displays help. Explicit `check` and `doctor`
+   return status 2.
+
+Explicit modem flags and `--config FILE` never load a second config
+implicitly. Place overrides after the file. The summary lists every
+file used and the effective routes.
+
 ```
 tcpser check --config /etc/tcpser/tcpser.conf
 tcpser check -d /dev/ttyUSB0 -s 2400 -p 6400 -x
 ```
 
-`check` parses and validates everything the real start would (files must
-exist, speeds must be supported, the password must be non-empty, the web
-token URL-safe, ...), prints the resolved configuration and exits 0. On an
-error it prints the file name and line number and exits 2. It opens no ports
-and creates no files, so it is safe in `ExecStartPre=` and in a shell before a
-restart.
+`check` validates options and prints resolved addresses, routes, speeds
+and gate modes. The Traffic line tells you whether the web console can
+show session content. Use `web-traffic = no` or `--no-web-traffic` to
+disable it even if `TCPSER_DASH_TRAFFIC` is set. Preflight checks paths
+and detects configured caller, ip232 and console address/port overlaps
+without creating files or binding sockets.
+
+For an additional local check, stop the service and run
+`tcpser doctor --config FILE` as the service user. It binds and releases
+each address without listening, then checks character-device type and
+read/write access without opening the serial device. It exits 1 for an
+unavailable resource, 2 for invalid configuration or 0 for success.
+The check cannot guarantee future availability or verify wiring.
+Option errors exit with code 2. Config syntax errors include the line number.
+
+Only an omitted modem list means all lines. Empty lists, invalid indices
+and duplicate caller ports fail startup. Use `listen-bind = 127.0.0.1`
+to keep callers local. This setting is independent of `ip232-bind` and
+`web-bind`. Explicit blocklist and allowlist paths must be absolute.
 
 ## Precedence
 
-1. Command-line flags, applied last, win.
-2. The config file (`--config` may be given more than once; later files win).
-3. Environment variables, for the settings that have one (see below).
-4. Built-in defaults.
+Config files expand in place. Put overrides **after** `--config FILE`.
+Later single-value options take precedence. Repeatable settings such as
+`listen` and `webhook` accumulate. Environment variables supply defaults
+for settings that have one, followed by built-in defaults.
 
 Secrets should not be in the file or on the command line: use
 `password = env:VARNAME` and set the web token through `TCPSER_DASH_TOKEN`
@@ -129,8 +159,9 @@ speed  = 38400
 |----------|--------|--------|---------|
 | `TCPSER_BLOCKLIST` | `--blocklist` | persistent IP blocklist file | `tcpser.blocklist` in the working directory |
 | `TCPSER_ALLOWLIST` | `--allowlist` | IPs never blocked or rate limited | `tcpser.allowlist` in the working directory |
+| `TCPSER_LISTEN_BIND` | `--listen-bind` | all caller ports | `0.0.0.0` |
 | `TCPSER_DASH_BIND` | `--web-bind` | web console bind address | `127.0.0.1` |
-| `TCPSER_DASH_TOKEN` | `--web-token` | require `?token=…` once to sign in | none |
+| `TCPSER_DASH_TOKEN` | `--web-token` | require sign-in on the console and authenticate the API | none |
 | `TCPSER_DASH_HOST` | `--web-host` | host names accepted in `Host` when no token is set | IP addresses and `localhost` only |
 | `TCPSER_DASH_TRAFFIC` | `--web-traffic` | `1` = payload bytes in the traffic feed | off |
 | `TCPSER_DASH_NAME` | `--name` | BBS name in the web console | `TCPSER` |
@@ -148,7 +179,7 @@ speed  = 38400
 
 | Option | Config key | Description |
 |--------|------------|-------------|
-| `--config FILE` | `config` | Read options from a config file (`key = value`, one per line, `[line]` sections for each modem; `tcpser help config` prints a template). Flags given on the command line are applied after the file. |
+| `--config FILE` | `config` | Read options from a config file (`key = value`, one per line, `[line]` sections for each modem; `tcpser help config` prints a template). Place overrides after `--config FILE`. |
 | `-h`, `--help` | `help` | Help. `tcpser help config` prints a config template, `help markdown` / `help man` the option tables. |
 | `-V`, `--version` | `version` | Print the version and exit. |
 
@@ -169,6 +200,7 @@ speed  = 38400
 | Option | Config key | Description |
 |--------|------------|-------------|
 | `-p`, `--listen PORT[:MODEMS]` | `listen` | TCP listen port (default 6400, all modems). Repeatable; `-p 23:0,1 -p 64128:2` routes ports to specific lines. |
+| `--listen-bind ADDR` | `listen-bind` | IPv4 address for all caller ports (default `0.0.0.0`). Use `127.0.0.1` for local testing. Also `TCPSER_LISTEN_BIND`. |
 | `-n`, `--phonebook NUM=HOST:PORT` | `phonebook` | Phone book entry for `ATD<number>`, e.g. `-n 5551212=bbs.example.com:23`. Repeatable. |
 | `-D`, `--direct HOST:PORT` | `direct` | Direct connection to `HOST:PORT` (`:` alone = receiver mode). |
 
@@ -177,7 +209,7 @@ speed  = 38400
 | Option | Config key | Description |
 |--------|------------|-------------|
 | `-x`, `--backspace-gate` | `backspace-gate` | Require BACKSPACE twice before the modem rings (bots never send it). |
-| `-k`, `--password PASSWORD` | `password` | Require a password before the modem rings. `-k env:VAR` reads it from the environment so it never shows in `ps`. |
+| `-k`, `--password PASSWORD` | `password` | Require a password before the modem rings (1–63 printable ASCII characters, case insensitive). `-k env:VAR` reads it from the environment so it never shows in `ps`. |
 | `--no-gate` | `no-gate` | No gate on this line. A further `-d`/`-v` line inherits the gate of the line before it; this switches it off again. In a config file, `backspace-gate = no` does the same. |
 | `-W`, `--gate-timeout SECONDS` | `gate-timeout` | Gate timeout in seconds (default 20, max 300). |
 | `-F`, `--gate-fails COUNT` | `gate-fails` | Gate failures before the caller's IP is blocked permanently (default 3, range 1–100). |
@@ -222,10 +254,12 @@ speed  = 38400
 |--------|------------|-------------|
 | `-M`, `--monitor` | `monitor` | Terminal dashboard on stderr (needs a tty). `TCPSER_TUI_PHOSPHOR`, `TCPSER_TUI_ASCII` and `NO_COLOR` tune it. |
 | `-H`, `--web PORT` | `web` | Web console and Prometheus `/metrics` on `PORT`. Binds `127.0.0.1` unless `--web-bind` says otherwise. |
-| `--web-bind ADDR` | `web-bind` | Bind address of the web console (default `127.0.0.1`; expose only behind nginx + TLS). Also `TCPSER_DASH_BIND`. |
-| `--web-token TOKEN` | `web-token` | Require `?token=TOKEN` once to sign in to the web console (letters, digits, `-`, `_`, `.`). Prefer the environment variable: a token on the command line is visible in `ps`. Also `TCPSER_DASH_TOKEN`. |
+| `--web-bind ADDR` | `web-bind` | IPv4 address of the web console (default `127.0.0.1`). Non-loopback addresses require a token. Use a TLS proxy for remote access. Also `TCPSER_DASH_BIND`. |
+| `--web-token TOKEN` | `web-token` | Require a web console token (1–127 letters, digits, `-`, `_`, `.`). Prefer the environment variable because command-line tokens are visible in `ps`. Also `TCPSER_DASH_TOKEN`. |
+| `--web-view-token TOKEN` | `web-view-token` | Separate token for read-only access to console metadata and metrics. Requires a distinct operator token. Prefer the environment. Also `TCPSER_DASH_VIEW_TOKEN`. |
 | `--web-host NAME[,NAME]` | `web-host` | Host names the web console answers to when no token is set (comma separated). Without a token it otherwise accepts only an IP address or `localhost` in the `Host` header, which stops DNS-rebinding attacks from web pages. Also `TCPSER_DASH_HOST`. |
-| `--web-traffic` | `web-traffic` | Include payload content in the web traffic feed (callers' keystrokes; keep it behind a token). Also `TCPSER_DASH_TRAFFIC`. |
+| `--web-traffic` | `web-traffic` | Include session content in the web traffic feed. Requires a token and a loopback web listener. BBS logins may be visible. Also `TCPSER_DASH_TRAFFIC`. |
+| `--no-web-traffic` | `no-web-traffic` | Disable web payload previews. In a config file, `web-traffic = no` does the same. |
 | `--name NAME` | `name` | BBS name shown in the web console header. Also `TCPSER_DASH_NAME`. |
 | `-e`, `--webhook URL` | `webhook` | Webhook URL for connection events (Discord, Slack, ntfy or plain JSON POST). Repeatable, up to 8. |
 | `--phosphor color\|green\|amber\|white` | `phosphor` | Terminal dashboard palette: `color` (default, the 5250 colour display) or the one-colour phosphors `green`, `amber`, `white`. Also `TCPSER_TUI_PHOSPHOR`. |
@@ -235,8 +269,8 @@ speed  = 38400
 
 | Option | Config key | Description |
 |--------|------------|-------------|
-| `--blocklist FILE` | `blocklist` | Persistent IP blocklist (default `tcpser.blocklist` in the working directory). Also `TCPSER_BLOCKLIST`. |
-| `--allowlist FILE` | `allowlist` | Allowlist of IPs that are never blocked or rate limited; they still pass the gate like everyone else (default `tcpser.allowlist` in the working directory). Also `TCPSER_ALLOWLIST`. |
+| `--blocklist FILE` | `blocklist` | Absolute path to the persistent IP blocklist (default `tcpser.blocklist` in the working directory). Also `TCPSER_BLOCKLIST`. |
+| `--allowlist FILE` | `allowlist` | Absolute path to the list of IPs exempt from blocks and rate limits. They still pass the gate (default `tcpser.allowlist` in the working directory). Also `TCPSER_ALLOWLIST`. |
 | `--ip232-bind ADDR` | `ip232-bind` | Bind address of the `-v` (ip232) listener (default `127.0.0.1`). Also `TCPSER_IP232_BIND`. |
 | `-Z`, `--analyze` | `analyze` | RS232 analyzer: diagnose adapter wiring (needs `-d`). |
 <!-- options:end -->

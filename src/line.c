@@ -1,4 +1,5 @@
 #include <sys/socket.h>
+#include <arpa/inet.h>
 #include <string.h>
 #include <stdio.h>
 #include "debug.h"
@@ -125,6 +126,9 @@ int line_accept(line_config *cfg) {
     cfg->is_telnet = FALSE;
     cfg->is_data_received = FALSE;
     snprintf(cfg->peer_ip, sizeof(cfg->peer_ip), "%s", peer);
+    struct sockaddr_in local;
+    socklen_t len = sizeof(local);
+    cfg->caller_port = getsockname(fd, (struct sockaddr *)&local, &len) == 0 ? ntohs(local.sin_port) : 0;
     cfg->fd = fd;
     cfg->gen++;
     cfg->is_connected = TRUE;
@@ -145,7 +149,14 @@ void line_attach(line_config *cfg, int fd) {
   cfg->nvt_data.role = NVT_ROLE_CLIENT;
   cfg->is_telnet = FALSE;
   cfg->is_data_received = FALSE;
-  cfg->peer_ip[0] = 0;
+  /* Use the actual peer for status, CSV and hooks. Never expose a raw
+   * dial string (which may contain pauses or other private information). */
+  struct sockaddr_in remote;
+  socklen_t len = sizeof(remote);
+  cfg->caller_port = 0;
+  if(getpeername(fd, (struct sockaddr *)&remote, &len) != 0 ||
+     !inet_ntop(AF_INET, &remote.sin_addr, cfg->peer_ip, sizeof(cfg->peer_ip)))
+    snprintf(cfg->peer_ip, sizeof(cfg->peer_ip), "unknown");
   cfg->fd = fd;
   cfg->gen++;
   cfg->is_connected = TRUE;

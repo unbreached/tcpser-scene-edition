@@ -7,7 +7,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 # Options in /etc/tcpser/tcpser.conf (template: tcpser help config)
-ExecStartPre=/usr/local/bin/tcpser check --config /etc/tcpser/tcpser.conf
+# tcpser validates the complete configuration before starting.
 ExecStart=/usr/local/bin/tcpser --config /etc/tcpser/tcpser.conf
 Environment=TCPSER_BLOCKLIST=/var/lib/tcpser/tcpser.blocklist
 User=tcpser
@@ -17,6 +17,7 @@ LogsDirectory=tcpser
 StateDirectory=tcpser
 Restart=always
 RestartSec=5
+RestartPreventExitStatus=2
 
 # Basic security
 NoNewPrivileges=yes

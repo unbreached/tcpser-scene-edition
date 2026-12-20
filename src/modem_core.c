@@ -9,6 +9,7 @@
 #include "util.h"
 #include "version.h"
 #include "connlog.h"
+#include "dashboard.h"
 #include "bridge.h"
 #include "ip.h"
 #include "phone_book.h"
@@ -200,6 +201,7 @@ int mdm_set_control_lines(modem_config *cfg) {
       ((state & DCE_CL_CTS) != 0 ? 1 : 0)
      );
 
+  dashboard_line_dcd(cfg->idx, (state & DCE_CL_DCD) != 0);
   dce_set_control_lines(&cfg->dce_data, state);
   return 0;
 }
@@ -349,10 +351,19 @@ void off_hook(modem_config *cfg) {
   line_off_hook(&cfg->line_data);
 }
 
+/* Shared by ATA, S0 auto-answer, ATH1, ATD and direct connections. */
+void mdm_carrier_up(modem_config *cfg, int direction) {
+  cfg->conn_type = direction;
+  cfg->conn_established = mono_now();
+  snprintf(cfg->last_peer, sizeof(cfg->last_peer), "%s", cfg->line_data.peer_ip);
+  dashboard_line_phase(cfg->idx, DASH_CONNECTED, direction == MDM_CONN_OUTGOING ? "dial connected" : "answered");
+  connlog_event(cfg->last_peer, CONNLOG_CONNECTED);
+}
+
 int mdm_off_hook(modem_config *cfg) {
   off_hook(cfg);
   if(cfg->is_ringing == TRUE) {
-    cfg->conn_type = MDM_CONN_INCOMING;
+    mdm_carrier_up(cfg, MDM_CONN_INCOMING);
     cfg->is_ringing = FALSE;
   }
   if(cfg->conn_type == MDM_CONN_INCOMING) {
@@ -364,8 +375,7 @@ int mdm_off_hook(modem_config *cfg) {
 int mdm_answer(modem_config *cfg) {
   if(cfg->is_ringing == TRUE) {
     cfg->is_ringing = FALSE;
-    cfg->conn_type = MDM_CONN_INCOMING;
-    cfg->conn_established = mono_now();
+    mdm_carrier_up(cfg, MDM_CONN_INCOMING);
     off_hook(cfg);
     cfg->is_cmd_mode = FALSE;
     mdm_set_control_lines(cfg);
@@ -476,12 +486,13 @@ void mdm_dial_done(modem_config *cfg) {
 
   if(fd >= 0) {
     line_attach(&cfg->line_data, fd);
-    cfg->conn_type = MDM_CONN_OUTGOING;
-    cfg->conn_established = mono_now();
+    mdm_carrier_up(cfg, MDM_CONN_OUTGOING);
     mdm_set_control_lines(cfg);
     mdm_print_speed(cfg);
     return;
   }
+  dashboard_line_phase(cfg->idx, DASH_IDLE, why == IP_ERR_TIMEOUT ? "dial timeout" :
+                       why == IP_ERR_REFUSED ? "dial refused" : "dial failed");
   /* No connection: back on-hook in command mode, so the next caller rings
    * and the next command is not swallowed. X3 and up report why. */
   cfg->is_off_hook = FALSE;
@@ -522,7 +533,7 @@ int mdm_connect(modem_config *cfg) {
   snprintf(j->number, sizeof(j->number), "%s", cfg->dialno);
   j->s7 = cfg->s[S_REG_CARRIER_WAIT] > 0 ? cfg->s[S_REG_CARRIER_WAIT] : 50;
   j->s8 = cfg->s[S_REG_COMMA_PAUSE];
-  snprintf(cfg->last_peer, sizeof(cfg->last_peer), "%.*s", (int)sizeof(cfg->last_peer) - 1, cfg->dialno);
+  dashboard_line_phase(cfg->idx, DASH_DIALING, "outbound dial");
   spawn_thread((void *)dial_thread, (void *)j, "DIAL");
   return 0;
 }
@@ -553,12 +564,10 @@ int mdm_disconnect(modem_config* cfg, unsigned char force) {
  * and a late "peer closed" event produced a stray OK after NO CARRIER. */
 int mdm_hangup(modem_config* cfg, unsigned char force, int quiet) {
   int type;
-  extern void dashboard_line_closed(int);
-  extern void dashboard_line_bytes(int, long *, long *);
-  extern void dashboard_line_state(int, int, const char *);
 
   LOG_ENTER();
   LOG(LOG_INFO, "Disconnecting modem");
+  if(cfg->dial_pending) dashboard_line_phase(cfg->idx, DASH_IDLE, "dial cancelled");
   mdm_dial_abort(cfg);
   cfg->is_cmd_mode = TRUE;
   cfg->is_off_hook = FALSE;
@@ -590,7 +599,7 @@ int mdm_hangup(modem_config* cfg, unsigned char force, int quiet) {
       }
     } else if(cfg->line_data.is_connected == TRUE) {
       /* a caller was ringing and never got answered */
-      dashboard_line_state(cfg->idx, 0, NULL);
+      dashboard_line_phase(cfg->idx, DASH_IDLE, "unanswered");
       connlog_event(cfg->line_data.peer_ip, CONNLOG_NO_ANSWER);
     }
     cfg->is_ringing = FALSE;

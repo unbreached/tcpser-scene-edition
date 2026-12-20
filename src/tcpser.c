@@ -25,6 +25,7 @@
 #include "analyzer.h"
 #include "dashboard.h"
 #include "webserver.h"
+#include "connlog.h"
 
 const char MDM_BUSY[] = "BUSY\n";
 
@@ -130,15 +131,15 @@ static void *busy_thread(void *arg) {
 static void busy_caller(int fd, const char *file) {
   busy_ctx *b = NULL;
   int hold = 0;
-  if(busy_hold_seconds > 0) {
-    pthread_mutex_lock(&busy_mutex);
-    if(busy_held < BUSY_HOLD_MAX) { busy_held++; hold = 1; }
-    pthread_mutex_unlock(&busy_mutex);
-  }
+  /* A zero hold still sends the file asynchronously. */
+  pthread_mutex_lock(&busy_mutex);
+  if(busy_held < BUSY_HOLD_MAX) { busy_held++; hold = 1; }
+  pthread_mutex_unlock(&busy_mutex);
   if(hold) b = (busy_ctx *)calloc(1, sizeof(*b));
   if(!b) {
     if(hold) { pthread_mutex_lock(&busy_mutex); busy_held--; pthread_mutex_unlock(&busy_mutex); }
-    busy_send(fd, file);
+    /* At capacity don't let a slow reader stall unrelated ports. */
+    (void)send(fd, MDM_BUSY, sizeof(MDM_BUSY) - 1, MSG_DONTWAIT);
     close(fd);
     return;
   }
@@ -148,7 +149,7 @@ static void busy_caller(int fd, const char *file) {
 }
 
 int main(int argc, char *argv[]) {
-  modem_config cfg[MAX_MODEMS];
+  static modem_config cfg[MAX_MODEMS];   /* valid until process exit */
   int modem_count;
   int analyzer_mode = FALSE;
   port_config ports[MAX_PORTS];
@@ -203,45 +204,23 @@ int main(int argc, char *argv[]) {
     }
   }
 
-  print_config_summary(stderr, cfg, modem_count, ports, port_count);
-
-  /* Initialize dashboard if -M flag is set */
-  if(log_get_trace_flags() & TRACE_MONITOR) {
-    int listen_port = port_count > 0 ? ports[0].port : 6400;
-    /* Suppress log output to avoid bleeding into dashboard.
-     * If no explicit -L logfile was set, redirect to /dev/null. */
+  /* The stats file and CSV need per-line counters even without a UI.
+   * Initialise and restore once, before any worker can change the totals. */
+  const char *stats_path = dashboard_get_stats_path();
+  int monitor = (log_get_trace_flags() & TRACE_MONITOR) != 0;
+  const char *device = cfg[0].dce_data.is_ip232 ? "(ip232)" : cfg[0].dce_data.tty;
+  if(monitor) {
     if(!log_get_filename()) {
       FILE *devnull = fopen("/dev/null", "w");
       if(devnull) log_set_file(devnull);
     }
-    dashboard_init(
-      cfg[0].dce_data.is_ip232 ? "(ip232)" : cfg[0].dce_data.tty,
-      cfg[0].dce_data.port_speed,
-      listen_port,
-      modem_count
-    );
-    {
-      const char *sp = dashboard_get_stats_path();
-      if(sp) dashboard_load_stats(sp);
-    }
+    dashboard_init(device, cfg[0].dce_data.port_speed, ports[0].port, modem_count);
+  } else if(webserver_get_port() > 0 || stats_path || connlog_get_path()) {
+    dashboard_init_headless(device, cfg[0].dce_data.port_speed, ports[0].port, modem_count);
   }
-
-  /* Start web dashboard if -H flag is set */
-  if(webserver_get_port() > 0) {
-    /* The web dashboard reads live stats + traffic from g_dash. If the terminal
-     * dashboard (-M) didn't already initialise it, bring it up headless so the
-     * web view isn't empty (this also enables traffic capture). */
-    if(!(log_get_trace_flags() & TRACE_MONITOR)) {
-      int listen_port = port_count > 0 ? ports[0].port : 6400;
-      dashboard_init_headless(
-        cfg[0].dce_data.is_ip232 ? "(ip232)" : cfg[0].dce_data.tty,
-        cfg[0].dce_data.port_speed, listen_port, modem_count);
-      const char *sp = dashboard_get_stats_path();
-      if(sp) dashboard_load_stats(sp);
-    }
-    if(webserver_start() != 0)
-      fprintf(stderr, "  Web:     NOT listening on %s:%d (see log)\n", webserver_get_bind(), webserver_get_port());
-  }
+  if(stats_path) dashboard_load_stats(stats_path);
+  if(webserver_get_port() > 0 && webserver_start() != 0)
+    fprintf(stderr, "  Web:     NOT listening on %s:%d (see log)\n", webserver_get_bind(), webserver_get_port());
 
   for(i = 0; i < modem_count; i++) {
     LOG(LOG_INFO, "Creating modem #%d", i);
@@ -292,9 +271,9 @@ int main(int argc, char *argv[]) {
       if(g_sigusr1) { g_sigusr1 = 0; dump_stats(modem_count); }
       dashboard_check_winch();    /* repaint on terminal resize (was only on idle ticks) */
       dashboard_check_keyboard(); /* process interactive keys */
+      dashboard_autosave(); /* also during constant activity */
       if(rc == 0) {
         dashboard_render();   /* periodic refresh (clock, durations) */
-        dashboard_autosave(); /* save stats every 60s */
         continue;
       }
       if(rc < 0) continue;  /* interrupted by signal */
@@ -356,13 +335,20 @@ int main(int argc, char *argv[]) {
     }
   }
   LOG(LOG_INFO, "Shutting down (%s)", dashboard_quit_requested() ? "dashboard quit" : "signal received");
-  /* Graceful drain: ask each modem to hang up its caller cleanly (sends
-   * NO CARRIER) instead of yanking the TCP connection out from under an
-   * active session. Give them a brief moment to flush before we exit. */
-  for(i = 0; i < modem_count; i++) {
-    writePipe(cfg[i].mp[1][1], MSG_HANGUP);
+  /* Each bridge finalizes its own CSV and history before acknowledging.
+   * A device stuck in recovery must not prevent service shutdown. */
+  for(i = 0; i < modem_count; i++) writePipe(cfg[i].mp[1][1], MSG_STOP);
+  long long deadline = mono_ms() + 1800;
+  for(;;) {
+    int pending = 0;
+    for(i = 0; i < modem_count; i++) if(!cfg[i].drained) pending++;
+    if(!pending) break;
+    if(mono_ms() >= deadline) {
+      LOG(LOG_WARN, "Shutdown timeout waiting for %d modem(s)", pending);
+      break;
+    }
+    usleep(10000);
   }
-  usleep(300000);
   ser_restore_all();
   webserver_stop();
   {

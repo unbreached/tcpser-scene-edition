@@ -251,52 +251,41 @@ sudo cp samples/fail2ban/tcpser-*.conf /etc/fail2ban/filter.d/
 sudo fail2ban-client reload
 ```
 
-#### 3. TLS Termination (Recommended)
-```nginx
-# /etc/nginx/sites-available/tcpser-dashboard
-server {
-    listen 443 ssl http2;
-    server_name bbs.example.com;
+#### 3. Web console and TLS
 
-    ssl_certificate /etc/ssl/certs/tcpser.crt;
-    ssl_certificate_key /etc/ssl/private/tcpser.key;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384;
-    ssl_prefer_server_ciphers off;
+`-H` defaults to `127.0.0.1` without authentication. All local clients can
+see caller information and request operator actions. Set `TCPSER_DASH_TOKEN`
+in the service environment on shared hosts. A non-loopback bind requires
+a token, and the built-in server speaks plain HTTP. Keep the listener on
+loopback and use the [nginx TLS sample](../samples/nginx/tcpser.conf) for
+remote access. Check the sample with `nginx -t` after editing the host
+and certificate paths.
 
-    # Security headers
-    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
-    add_header X-Content-Type-Options nosniff;
-    add_header X-Frame-Options DENY;
-    add_header X-XSS-Protection "1; mode=block";
+Enter the token at `/`. The browser sends it in a POST header and receives
+an HttpOnly, SameSite=Strict cookie. The [nginx example](../samples/README.md#nginx-web-proxy)
+adds the Secure cookie flag at the HTTPS boundary. Older links containing
+`?token=` can appear in history and access logs. Keep tokens, authentication
+headers and cookies out of logs, as recommended by the
+[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-    # Rate limiting
-    limit_req_zone $binary_remote_addr zone=tcpser:10m rate=10r/m;
-    limit_req zone=tcpser burst=5 nodelay;
+Browser cookies hold a random session ID. Sessions expire after eight hours
+or at process restart. F12 revokes the current ID on the server and clears
+the cookie. Live streams check the ID before each update. This follows the
+[OWASP guidance on session expiration and logout](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-expiration).
+The server keeps 16 browser sessions per role, replacing the earliest
+expiry when a role fills up. Scripts using a token header authenticate each
+request independently. Rotate compromised tokens and restart the service.
 
-    location / {
-        proxy_pass http://127.0.0.1:8080;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        
-        # WebSocket support for SSE
-        proxy_set_header Connection '';
-        proxy_http_version 1.1;
-        chunked_transfer_encoding off;
-        proxy_buffering off;
-        proxy_cache off;
-    }
-}
+For monitoring, configure `TCPSER_DASH_VIEW_TOKEN` alongside a different
+`TCPSER_DASH_TOKEN`. Viewers see metadata including IP addresses, events,
+blocklists and metrics. The API omits payloads and refuses their operator
+commands. Give this token only to people trusted with caller information.
 
-# Redirect HTTP to HTTPS
-server {
-    listen 80;
-    server_name bbs.example.com;
-    return 301 https://$server_name$request_uri;
-}
-```
+Keep `--web-traffic` off unless diagnosing a session. It requires a loopback
+listener and token, even behind a proxy. The pre-connect password is excluded
+from input traces. Once a session starts, BBS credentials and private messages
+can appear in a payload preview, terminal monitor or hex trace. Restrict access
+to the terminal and logs. Review existing log permissions after an upgrade.
 
 ## Operational Security
 
@@ -403,8 +392,8 @@ df -h /var/lib/tcpser
 free -h
 
 # Validate configuration
-echo "2. Version / build check:"
-/usr/local/bin/tcpser -V  # Print version (there is no config-test mode)
+echo "2. Configuration check:"
+/usr/local/bin/tcpser check --config /etc/tcpser/tcpser.conf
 
 # Check serial devices
 echo "3. Serial device status:"

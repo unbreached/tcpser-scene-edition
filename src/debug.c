@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <unistd.h>
+#include <fcntl.h>
 #define DEBUG_VARS 1      // need this so we don't get extern defs
 #include "debug.h"
 #include "util.h"
@@ -73,22 +74,27 @@ void log_capture(int level, const char *fmt, ...) {
   dashboard_note_deferred(line);
 }
 
-/* Raw descriptor of the log stream, for code that must not touch stdio or the
- * log mutex (a forked child before exec). */
-int log_get_fd(void) {
-  return log_file ? fileno(log_file) : STDERR_FILENO;
+/* Pin the file across fork even if SIGHUP rotates the log in the meantime. */
+int log_dup_fd(void) {
+  pthread_mutex_lock(&log_mutex);
+  int fd = fcntl(fileno(log_file), F_DUPFD_CLOEXEC, 3);
+  pthread_mutex_unlock(&log_mutex);
+  return fd;
 }
 
-void log_set_file_by_name(const char *name, FILE *f) {
-  log_file = f;
-  if(name) snprintf(log_filename, sizeof(log_filename), "%s", name);
+FILE *log_open(const char *name) {
+  int fd = open(name, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
+  if(fd < 0) return NULL;
+  FILE *f = fdopen(fd, "a");
+  if(!f) close(fd);
+  return f;
 }
 
 const char *log_get_filename(void) {
   return log_filename[0] ? log_filename : NULL;
 }
 
-/* check mode: remember the name without opening (and creating) the file */
+/* Remember the name until all startup checks have passed. */
 void log_set_filename_only(const char *name) {
   if(name) snprintf(log_filename, sizeof(log_filename), "%s", name);
 }
@@ -97,8 +103,7 @@ int log_get_level(void) { return log_level; }
 
 void log_reopen(void) {
   if(log_filename[0]) {
-    FILE *f = fopen(log_filename, "a");
-    if(f) set_cloexec(fileno(f));
+    FILE *f = log_open(log_filename);
     if(f) {
       /* Swap under the log mutex: other threads may be mid-LOG() on the old
        * FILE*, and fclose() of a stream in use is a use-after-free. */
@@ -125,55 +130,28 @@ int log_get_trace_flags() {
 }
 
 void log_trace(int type, unsigned char *line, int len) {
-  int i = 0;
-  int ch;
-  char data[64] = "\0";
-  char *dptr = NULL;
-  char text[17];
-
-  if(len == 0)
-    return;
-
-  /* Feed the visual monitor (independent of trace_flags for hex dump) */
+  if(len <= 0) return;
   log_monitor(type, line, len);
+  if(!(type & trace_flags)) return;
 
-  if((type & trace_flags) != 0) {
-    text[16] = 0;
-    for(i = 0; i < len; i++) {
-      if((i % 16) == 0) {
-        // beginning of line
-        dptr = data;
-        sprintf(dptr, "%4.4x|", i);
-      }
-      ch = line[i];
-      sprintf(dptr + 5 + ((i % 16) * 3), "%2.2x", ch);
-      if(ch > 31 && ch < 127) {
-        text[i % 16] = ch;
-      } else {
-        text[i % 16] = '.';
-      }
-      if((i % 16) == 15) {
-        log_start(LOG_TRACE);
-        fprintf(log_file, "%s|%s|%s|", get_trace_type(type), data, text);
-        log_end();
-      } else {
-        sprintf(dptr + 7 + ((i % 16) * 3), " ");
-      }
+  /* One fixed-width hex and ASCII row, including a padded final row. */
+  static const char digits[] = "0123456789abcdef";
+  for(int off = 0; off < len; ) {
+    char hex[16 * 3], text[17];
+    int count = len - off > 16 ? 16 : len - off;
+    memset(hex, ' ', sizeof(hex));
+    memset(text, ' ', sizeof(text));
+    hex[sizeof(hex) - 1] = text[16] = 0;
+    for(int i = 0; i < count; i++) {
+      unsigned char ch = line[off + i];
+      hex[i * 3] = digits[ch >> 4];
+      hex[i * 3 + 1] = digits[ch & 15];
+      text[i] = ch > 31 && ch < 127 ? (char)ch : '.';
     }
-    i = i % 16;
-    if(i > 0) {
-      for(; i < 16; i++) {
-        sprintf(dptr + 5 + ((i % 16) * 3), "  ");
-        if((i % 16) != 15) {
-          sprintf(dptr + 7 + ((i % 16) * 3), " ");
-        }
-        text[i % 16] = ' ';
-      }
-      log_start(LOG_TRACE);
-      fprintf(log_file, "%s|%s|%s|", get_trace_type(type), data, text);
-      log_end();   /* was outside the if: unlocked a mutex this thread did not hold
-                      whenever len was a multiple of 16 */
-    }
+    log_start(LOG_TRACE);
+    fprintf(log_file, "%s|%04x|%s|%s|", get_trace_type(type), (unsigned)off, hex, text);
+    log_end();
+    off += count;
   }
 }
 

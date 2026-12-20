@@ -55,9 +55,9 @@ void *ip232_thread(void *arg) {
         } else {
           if(rc > -1) {
             cfg->fd = rc;
-            cfg->is_connected = TRUE;
             cfg->ip232_dtr = FALSE;
             cfg->ip232_dcd = FALSE;
+            cfg->is_connected = TRUE;
             /* Wake bridge_task so it adds the new fd to its select set NOW.
              * It used to rely on ctrl_thread noticing the link change within
              * its 100 ms poll; a client that connected and dropped inside
@@ -78,32 +78,12 @@ int ip232_init_conn(dce_config *cfg) {
   LOG_ENTER();
   LOG(LOG_INFO, "Opening ip232 device");
 
-  /* SECURITY: the ip232 side is the *trusted* "C64" channel — whoever connects
-   * here drives the AT parser (ATDT = outbound TCP to anywhere, i.e. an open
-   * proxy) and becomes the BBS for real callers. It used to bind 0.0.0.0 with
-   * no authentication. Default to loopback (VICE normally runs on the same
-   * host); TCPSER_IP232_BIND=<addr> overrides for a remote emulator, with a
-   * loud warning. cfg->tty holds the port number (or addr:port) given to -v. */
-  {
-    char bind_spec[300];
-    const char *bind_env = getenv("TCPSER_IP232_BIND");
-    const char *bind_addr = (bind_env && bind_env[0]) ? bind_env : "127.0.0.1";
-    if(strchr(cfg->tty, ':') != NULL) {
-      /* operator gave an explicit addr:port on -v — honour it as-is */
-      snprintf(bind_spec, sizeof(bind_spec), "%s", cfg->tty);
-    } else {
-      snprintf(bind_spec, sizeof(bind_spec), "%s:%s", bind_addr, cfg->tty);
-    }
-    if(strncmp(bind_spec, "127.", 4) != 0 && strncmp(bind_spec, "localhost:", 10) != 0) {
-      LOG(LOG_WARN, "ip232 port bound to %s with NO authentication — anyone who can "
-                    "reach it controls the modem (open proxy via ATDT, BBS impersonation). "
-                    "Firewall it or use 127.0.0.1.", bind_spec);
-      fprintf(stderr, "  WARNING: ip232 (-v) listener bound to %s with no authentication.\n"
-                      "           Anyone who can reach it controls the modem. Firewall it.\n",
-              bind_spec);
-    }
-    rc = ip_init_server_conn(bind_spec, 25232);
+  /* init() has resolved the port and bind address, including explicit -v IP:PORT. */
+  if(strncmp(cfg->tty, "127.", 4) != 0) {
+    fprintf(stderr, "  WARNING: ip232 (-v) listener bound to %s with no authentication.\n"
+                    "           Anyone who can reach it controls the modem. Firewall it.\n", cfg->tty);
   }
+  rc = ip_init_server_conn(cfg->tty, 25232);
 
   if (rc < 0) {
     ELOG(LOG_FATAL, "Could not initialize ip232 server socket");
@@ -119,6 +99,8 @@ int ip232_init_conn(dce_config *cfg) {
     exit(-1);
   }
 
+  set_cloexec(cfg->dp[0][0]); set_cloexec(cfg->dp[0][1]);
+  set_cloexec(cfg->dp[1][0]); set_cloexec(cfg->dp[1][1]);
   cfg->sSocket = rc;
   cfg->is_connected = FALSE;
   spawn_thread(ip232_thread, (void *)cfg, "IP232");
@@ -228,6 +210,7 @@ int ip232_read(dce_config *cfg, unsigned char *data, int len) {
       LOG(LOG_INFO, "ip232 client disconnected; waiting for a new emulator connection");
       ip_disconnect(cfg->fd);
       cfg->fd = -1;              /* never select()/read a stale descriptor */
+      cfg->ip232_iac = FALSE;     /* an unfinished escape belongs to the old emulator */
       cfg->is_connected = FALSE;
     } else {
       LOG(LOG_DEBUG, "Read %d bytes from ip232 socket", res);

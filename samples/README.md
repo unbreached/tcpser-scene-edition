@@ -86,7 +86,7 @@ sudo ufw status verbose
 ## Nginx Web Proxy
 
 ### `nginx/tcpser.conf`
-Production-ready nginx configuration featuring:
+Example nginx configuration with the following features
 - TLS termination with strong ciphers
 - Security headers (HSTS, CSP, etc.)
 - Rate limiting
@@ -94,9 +94,10 @@ Production-ready nginx configuration featuring:
 - Server-Sent Events support for dashboard
 
 **Setup:**
-1. Obtain TLS certificate (Let's Encrypt recommended)
-2. Update server_name and certificate paths
-3. Install and reload nginx
+1. Set `TCPSER_DASH_TOKEN` for tcpser and keep `web-bind = 127.0.0.1`.
+2. Obtain a TLS certificate and update `server_name` and certificate paths.
+3. Check the configuration with `nginx -t` before reloading nginx.
+4. Sign in at `https://your-host/`. The sample adds the [Secure cookie flag](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_cookie_flags) at the proxy.
 
 ## Fail2Ban Protection
 
@@ -210,7 +211,7 @@ sudo ./samples/deployment/install_secure.sh
 ### Default Configuration
 - TCPSER runs as dedicated non-privileged user
 - Web dashboard (`-H`) binds to 127.0.0.1 by default; set
-  `TCPSER_DASH_BIND` to expose it and `TCPSER_DASH_TOKEN` to require auth
+  `TCPSER_DASH_TOKEN` and use the TLS proxy for remote access
 - Systemd security features enabled
 - Logs rotated automatically
 

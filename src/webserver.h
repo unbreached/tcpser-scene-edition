@@ -9,5 +9,6 @@ int webserver_is_running(void);
 int webserver_get_port(void);
 const char *webserver_get_bind(void);
 int webserver_has_token(void);
+int webserver_traffic_enabled(void);
 
 #endif

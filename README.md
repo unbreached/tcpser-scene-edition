@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: GPL-2.0" src="https://img.shields.io/badge/license-GPL--2.0-blue"></a>
-  <img alt="Version 1.4.6" src="https://img.shields.io/badge/version-1.4.6-ff2bd6">
+  <img alt="Version 1.5.0" src="https://img.shields.io/badge/version-1.5.0-ff2bd6">
   <img alt="Language: C" src="https://img.shields.io/badge/language-C-29f6ff">
   <img alt="Platforms" src="https://img.shields.io/badge/runs%20on-Linux%20%7C%20Raspberry%20Pi%20%7C%20macOS%20%7C%20BSD-26ff8f">
   <img alt="Hardware" src="https://img.shields.io/badge/C64-SwiftLink%20%7C%20Turbo232%20%7C%20GLINK232%20%7C%20userport-ffb020">
@@ -88,6 +88,23 @@ sequenceDiagram
 
 ## Quick start
 
+**New in [1.5.0](docs/RELEASE-1.5.0.md)** · Automatic preflight, per-line
+call states, `tcpser doctor` and read-only console access.
+
+After `make`, run `./tcpser` to check the default config and exit. It uses
+`TCPSER_CONFIG` if set, otherwise the first available `./tcpser.conf`,
+`/etc/tcpser/tcpser.conf` or `/usr/local/etc/tcpser/tcpser.conf`. Without a
+config it shows help. To start the modem, run `./tcpser --config FILE`
+or give explicit modem options. Both paths validate before opening logs
+or sockets.
+
+**Trying it without hardware?** Run `make`, then
+`./tcpser -v 25232 -p 6400 --listen-bind 127.0.0.1 -x -H 8080`.
+Open [the local console](http://127.0.0.1:8080/) and follow the
+[three-terminal walkthrough](docs/getting-started.md#2-try-it-without-hardware).
+The caller, emulator and web ports all stay on this machine.
+For a public BBS, the caller port defaults to all IPv4 interfaces.
+
 ```bash
 # 1. Build (gcc + make; Linux, macOS, Raspberry Pi OS, BSD)
 make
@@ -108,10 +125,20 @@ for proper PETSCII), press BACKSPACE twice, and your BBS should answer.
 **Test** with `make check` (drives a full modem session, the gates, the web dashboard,
 CLI validation and a pty port-loss scenario against the built binary) or
 `make check-asan` and `make check-tsan` (same suite against AddressSanitizer/UBSan and ThreadSanitizer builds; need clang).
+Run `sh tests/install.sh` for a temporary install and upgrade check. The
+[optional browser test](tests/console.cjs) uses Chrome and `playwright-core`.
 
 **Install system-wide** with `sudo make install` (binary to `/usr/local/bin`, man page,
 PETSCII screens and service files to `/usr/local/share/tcpser/`; override with
-`PREFIX=`). `sudo make uninstall` removes the binary and man page.
+`PREFIX=`). Back up your BBS data first. Reinstall keeps existing screens
+and config. Changed templates are installed alongside them as `.new`.
+`sudo make uninstall` removes the binary, man page and matching unmodified
+templates. It leaves local screens, edited files and the blocklist in place.
+
+**Package a release.** From a Git checkout, run `sh tools/package.sh` to
+build the committed revision in a temporary directory. The source archive,
+native binary bundle and checksums go into `dist/<version>/`. Supply a tag
+to package a specific release.
 
 **Requirements:** a USB-serial adapter (FTDI recommended) and a C64 RS232 cartridge:
 SwiftLink-232, CMD Turbo232, GGLABS GLINK232, or a userport adapter with a MAX232
@@ -126,8 +153,8 @@ level shifter. No libraries beyond libc and pthreads.
 | 🛡️ **Bot gate** | Callers must press BACKSPACE twice (`-x`) or type a password (`-k`) before the modem rings. Scanners and bots never touch the serial port. |
 | 🚫 **Blocklist / allowlist** | Persistent IP blocklist with automatic blocking after N gate failures, per-IP rate limiting, and an allowlist for friends who are never blocked or rate limited. |
 | 📟 **Terminal dashboard** | Full-screen monitor (`-M`): link state, activity LEDs, hex + ASCII traffic, connection history, hotkeys to hang up or block. |
-| 🌐 **Web dashboard + metrics** | `-H` serves a live page (Server-Sent Events), a JSON API and a Prometheus `/metrics` endpoint. Loopback and token-protected by default. |
-| 🔔 **Webhooks** | Discord, Slack, ntfy or any JSON endpoint on connect, disconnect, gate failure and block. Secrets never appear in `ps`. |
+| 🌐 **Web dashboard + metrics** | `-H` serves a live page (Server-Sent Events), a JSON API and a Prometheus `/metrics` endpoint. Binds to loopback by default. Remote binds require a token. |
+| 🔔 **Webhooks** | Discord, Slack, ntfy or any JSON endpoint on connect, disconnect, gate failure and block. Keep webhook URLs in a private config file to avoid command-line exposure. |
 | 🐕 **BBS watchdog** | Detects a hung BBS after an ungraceful disconnect and pulses DTR / sends BREAK so the 6551 sees carrier loss. Max-session timer against line hogging. |
 | 🔌 **USB resilience** | Survives the adapter disappearing: waits for the device and reopens it, no restart. |
 | 🩺 **RS232 analyzer** | `-Z` detects the baud rate from the BBS init, maps DTR/RTS wiring, verifies an `OK` exchange and recommends flags. A C64-side companion lives in [`c64/`](c64/). |
@@ -190,16 +217,29 @@ traffic feed with PETSCII / ASCII / hex views, the blocklist and system
 events, updated every 2 s over Server-Sent Events. Four screens, like a
 terminal menu: F2 Status, F3 Callers, F4 Traffic, F6 Security (keys 1–4 work
 too). Function keys: F5 refresh, F7 palette (colour / green / amber / white), F8 hang
-up, F9 clear timed blocks, F12 exit, with Y/N confirmation on the message
-line. Name it with `TCPSER_DASH_NAME="My BBS"`.
+up, F9 clear timed blocks, F12 sign out and revoke this session. Confirm
+with Y or N, or tap the buttons. The timer starts when the BBS answers. With multiple callers, F8 takes you to
+the line controls so you can choose whom to disconnect. Name it with `TCPSER_DASH_NAME="My BBS"`.
 
 | Endpoint | Returns |
 |----------|---------|
-| `/` | the dashboard page (`/?token=…` once to sign in) |
+| `/` | dashboard and sign-in form |
 | `/api/status` | JSON: lines, gate, stats, history, traffic, blocklist, events |
 | `/api/events` | SSE `status` events every 2 s |
-| `/metrics` | Prometheus text (`tcpser_*`, per-line `tcpser_line_connected`) |
-| `POST /api/line/N/hangup`, `POST /api/unblock` | actions (need `X-Requested-With: tcpser`) |
+| `/metrics` | Prometheus text (`tcpser_*`, `tcpser_line_connected`, `tcpser_line_state` and `tcpser_line_attached`) |
+| `POST /api/login`, `POST /api/logout` | create or revoke a browser session |
+| `POST /api/line/N/hangup`, `POST /api/unblock` | hang up a line or clear all timed blocks |
+| `POST /api/allow/IP`, `POST /api/unallow/IP` | add or remove a trusted IPv4 address |
+
+Each line reports `state` (`idle`, `gating`, `ringing`, `dialing` or
+`connected`), `link`, `direction`, `reason`, `ports`, `caller_port` and `gate`.
+The legacy top-level `gate` and `listen_port` describe the first line and
+first port. `dcd` reflects the commanded signal, including `&C0` and `-I`.
+
+POSTs require `X-Requested-With: tcpser`. Sign-in sends `X-Tcpser-Token`.
+Scripts can send this header directly to the API or `/metrics`.
+For hangup, send the line’s `call_id` from `/api/status` in `X-Tcpser-Call`
+to cancel the action if the call has changed (HTTP 409).
 
 Binds `127.0.0.1`. See [Security](#security) before exposing it. The page lives
 in `src/web/` and is embedded into the binary at build time.
@@ -239,21 +279,28 @@ Everything below runs **before** any byte reaches the serial port.
 | Blocklist | `TCPSER_BLOCKLIST=/var/lib/tcpser/tcpser.blocklist` | one IPv4 per line, `#` comments, atomic append, reloaded on change |
 | Allowlist | `TCPSER_ALLOWLIST=…` | trusted IPs are never blocked or rate limited |
 | Gate hook | `-E gate_success_log` | a script **name** in `/usr/local/tcpser/scripts/`; runs detached, caller IP in `TCPSER_PEER_IP`; see [`samples/scripts/README.md`](samples/scripts/README.md) |
-| Web dashboard exposure | `TCPSER_DASH_BIND` · `TCPSER_DASH_TOKEN` · `TCPSER_DASH_TRAFFIC` | loopback by default; a token is required to expose it; visit `/?token=…` once and the browser keeps an HttpOnly SameSite cookie, so the token never stays in the address bar or proxy logs; payload preview is opt-in because it can contain what callers type |
+| Web dashboard exposure | `TCPSER_DASH_BIND` · `TCPSER_DASH_TOKEN` · `TCPSER_DASH_TRAFFIC` | The console defaults to loopback without a token. Other bind addresses require one. Traffic previews require both loopback and a token. They can include BBS login details. |
 | ip232 (`-v`) listener | `TCPSER_IP232_BIND` | the emulator side is the *trusted* modem channel: loopback by default, never expose it unprotected |
 
 ```bash
-# Expose the dashboard on the LAN with a random token
-export TCPSER_DASH_BIND=0.0.0.0
-export TCPSER_DASH_TOKEN=$(head -c16 /dev/urandom | xxd -p)
+# Local console with a fresh token. Store the value in your password manager.
+export TCPSER_DASH_TOKEN=$(openssl rand -hex 24)
 tcpser -d /dev/ttyUSB0 -s 2400 -p 6400 -x -H 8080
-# → open http://host:8080/?token=<value> once; the page then runs on a cookie
 ```
+
+Open `http://127.0.0.1:8080/` and enter the token. For remote access, keep
+tcpser on loopback behind an authenticated [TLS proxy](samples/nginx/tcpser.conf).
+The console uses an HttpOnly, SameSite=Strict session cookie. Older `?token=`
+links still work, but can leave secrets in history and proxy logs. Prefer
+the form. Browser sessions expire after eight hours. F12 invalidates the
+current session and stops its event streams. Set a distinct
+`TCPSER_DASH_VIEW_TOKEN` to give someone read-only access. Viewers can see
+caller IPs, line metadata and metrics. The server withholds payloads and
+rejects administrative actions. Rotate compromised tokens and restart tcpser.
 
 Deployment hardening (unprivileged systemd unit, nginx + TLS, fail2ban jails for the
 modem port and the dashboard, firewall rules) is in [`samples/`](samples/README.md)
-and [`docs/SECURITY_GUIDE.md`](docs/SECURITY_GUIDE.md). The full 2026-11 audit, with
-what was found and fixed, is in [`docs/AUDIT-2026-11-01.md`](docs/AUDIT-2026-11-01.md).
+and [`docs/SECURITY_GUIDE.md`](docs/SECURITY_GUIDE.md). See the [December review and upgrade notes](docs/REVIEW-2026-12-20.md) for recent fixes and remaining work.
 
 ---
 
@@ -345,7 +392,8 @@ banner         = /usr/local/share/tcpser/prelogin.seq
 ```
 
 ```bash
-tcpser check --config /etc/tcpser/tcpser.conf   # validate, print what would run, exit 0/2
+tcpser check --config /etc/tcpser/tcpser.conf   # validate only, exit 0/2
+tcpser doctor --config /etc/tcpser/tcpser.conf  # also probe ports and device access
 tcpser --config /etc/tcpser/tcpser.conf -l 7    # flags after the file override it
 ```
 
@@ -355,7 +403,7 @@ for the blocklist and stats:
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin -G dialout tcpser
-sudo install -d /etc/tcpser && sudo cp /usr/local/share/tcpser/tcpser.conf /etc/tcpser/
+sudo install -d /etc/tcpser && sudo cp -n /usr/local/share/tcpser/tcpser.conf /etc/tcpser/
 sudo nano /etc/tcpser/tcpser.conf        # device, speed, port, gate, screens
 sudo cp /usr/local/share/tcpser/tcpser.service /etc/systemd/system/
 sudo systemctl enable --now tcpser
@@ -394,7 +442,7 @@ The tables below are generated from the binary (`make docs`).
 
 | Option | Config key | Description |
 |--------|------------|-------------|
-| `--config FILE` | `config` | Read options from a config file (`key = value`, one per line, `[line]` sections for each modem; `tcpser help config` prints a template). Flags given on the command line are applied after the file. |
+| `--config FILE` | `config` | Read options from a config file (`key = value`, one per line, `[line]` sections for each modem; `tcpser help config` prints a template). Place overrides after `--config FILE`. |
 | `-h`, `--help` | `help` | Help. `tcpser help config` prints a config template, `help markdown` / `help man` the option tables. |
 | `-V`, `--version` | `version` | Print the version and exit. |
 
@@ -415,6 +463,7 @@ The tables below are generated from the binary (`make docs`).
 | Option | Config key | Description |
 |--------|------------|-------------|
 | `-p`, `--listen PORT[:MODEMS]` | `listen` | TCP listen port (default 6400, all modems). Repeatable; `-p 23:0,1 -p 64128:2` routes ports to specific lines. |
+| `--listen-bind ADDR` | `listen-bind` | IPv4 address for all caller ports (default `0.0.0.0`). Use `127.0.0.1` for local testing. Also `TCPSER_LISTEN_BIND`. |
 | `-n`, `--phonebook NUM=HOST:PORT` | `phonebook` | Phone book entry for `ATD<number>`, e.g. `-n 5551212=bbs.example.com:23`. Repeatable. |
 | `-D`, `--direct HOST:PORT` | `direct` | Direct connection to `HOST:PORT` (`:` alone = receiver mode). |
 
@@ -423,7 +472,7 @@ The tables below are generated from the binary (`make docs`).
 | Option | Config key | Description |
 |--------|------------|-------------|
 | `-x`, `--backspace-gate` | `backspace-gate` | Require BACKSPACE twice before the modem rings (bots never send it). |
-| `-k`, `--password PASSWORD` | `password` | Require a password before the modem rings. `-k env:VAR` reads it from the environment so it never shows in `ps`. |
+| `-k`, `--password PASSWORD` | `password` | Require a password before the modem rings (1–63 printable ASCII characters, case insensitive). `-k env:VAR` reads it from the environment so it never shows in `ps`. |
 | `--no-gate` | `no-gate` | No gate on this line. A further `-d`/`-v` line inherits the gate of the line before it; this switches it off again. In a config file, `backspace-gate = no` does the same. |
 | `-W`, `--gate-timeout SECONDS` | `gate-timeout` | Gate timeout in seconds (default 20, max 300). |
 | `-F`, `--gate-fails COUNT` | `gate-fails` | Gate failures before the caller's IP is blocked permanently (default 3, range 1–100). |
@@ -468,10 +517,12 @@ The tables below are generated from the binary (`make docs`).
 |--------|------------|-------------|
 | `-M`, `--monitor` | `monitor` | Terminal dashboard on stderr (needs a tty). `TCPSER_TUI_PHOSPHOR`, `TCPSER_TUI_ASCII` and `NO_COLOR` tune it. |
 | `-H`, `--web PORT` | `web` | Web console and Prometheus `/metrics` on `PORT`. Binds `127.0.0.1` unless `--web-bind` says otherwise. |
-| `--web-bind ADDR` | `web-bind` | Bind address of the web console (default `127.0.0.1`; expose only behind nginx + TLS). Also `TCPSER_DASH_BIND`. |
-| `--web-token TOKEN` | `web-token` | Require `?token=TOKEN` once to sign in to the web console (letters, digits, `-`, `_`, `.`). Prefer the environment variable: a token on the command line is visible in `ps`. Also `TCPSER_DASH_TOKEN`. |
+| `--web-bind ADDR` | `web-bind` | IPv4 address of the web console (default `127.0.0.1`). Non-loopback addresses require a token. Use a TLS proxy for remote access. Also `TCPSER_DASH_BIND`. |
+| `--web-token TOKEN` | `web-token` | Require a web console token (1–127 letters, digits, `-`, `_`, `.`). Prefer the environment variable because command-line tokens are visible in `ps`. Also `TCPSER_DASH_TOKEN`. |
+| `--web-view-token TOKEN` | `web-view-token` | Separate token for read-only access to console metadata and metrics. Requires a distinct operator token. Prefer the environment. Also `TCPSER_DASH_VIEW_TOKEN`. |
 | `--web-host NAME[,NAME]` | `web-host` | Host names the web console answers to when no token is set (comma separated). Without a token it otherwise accepts only an IP address or `localhost` in the `Host` header, which stops DNS-rebinding attacks from web pages. Also `TCPSER_DASH_HOST`. |
-| `--web-traffic` | `web-traffic` | Include payload content in the web traffic feed (callers' keystrokes; keep it behind a token). Also `TCPSER_DASH_TRAFFIC`. |
+| `--web-traffic` | `web-traffic` | Include session content in the web traffic feed. Requires a token and a loopback web listener. BBS logins may be visible. Also `TCPSER_DASH_TRAFFIC`. |
+| `--no-web-traffic` | `no-web-traffic` | Disable web payload previews. In a config file, `web-traffic = no` does the same. |
 | `--name NAME` | `name` | BBS name shown in the web console header. Also `TCPSER_DASH_NAME`. |
 | `-e`, `--webhook URL` | `webhook` | Webhook URL for connection events (Discord, Slack, ntfy or plain JSON POST). Repeatable, up to 8. |
 | `--phosphor color\|green\|amber\|white` | `phosphor` | Terminal dashboard palette: `color` (default, the 5250 colour display) or the one-colour phosphors `green`, `amber`, `white`. Also `TCPSER_TUI_PHOSPHOR`. |
@@ -481,8 +532,8 @@ The tables below are generated from the binary (`make docs`).
 
 | Option | Config key | Description |
 |--------|------------|-------------|
-| `--blocklist FILE` | `blocklist` | Persistent IP blocklist (default `tcpser.blocklist` in the working directory). Also `TCPSER_BLOCKLIST`. |
-| `--allowlist FILE` | `allowlist` | Allowlist of IPs that are never blocked or rate limited; they still pass the gate like everyone else (default `tcpser.allowlist` in the working directory). Also `TCPSER_ALLOWLIST`. |
+| `--blocklist FILE` | `blocklist` | Absolute path to the persistent IP blocklist (default `tcpser.blocklist` in the working directory). Also `TCPSER_BLOCKLIST`. |
+| `--allowlist FILE` | `allowlist` | Absolute path to the list of IPs exempt from blocks and rate limits. They still pass the gate (default `tcpser.allowlist` in the working directory). Also `TCPSER_ALLOWLIST`. |
 | `--ip232-bind ADDR` | `ip232-bind` | Bind address of the `-v` (ip232) listener (default `127.0.0.1`). Also `TCPSER_IP232_BIND`. |
 | `-Z`, `--analyze` | `analyze` | RS232 analyzer: diagnose adapter wiring (needs `-d`). |
 <!-- options:end -->
@@ -496,17 +547,19 @@ The tables below are generated from the binary (`make docs`).
 |----------|--------|---------|
 | `TCPSER_BLOCKLIST` | blocklist file | `tcpser.blocklist` in the working directory |
 | `TCPSER_ALLOWLIST` | allowlist file | `tcpser.allowlist` in the working directory |
+| `TCPSER_LISTEN_BIND` | bind address of all caller ports | `0.0.0.0` |
 | `TCPSER_DASH_BIND` | web dashboard bind address | `127.0.0.1` |
-| `TCPSER_DASH_TOKEN` | require `?token=…` on the dashboard | none |
+| `TCPSER_DASH_TOKEN` | require sign-in on the dashboard | none |
+| `TCPSER_DASH_VIEW_TOKEN` | separate read-only token, requires the operator token | none |
 | `TCPSER_DASH_HOST` | host names the dashboard answers to without a token (it otherwise accepts only an IP address or `localhost` in `Host`, against DNS rebinding) | none |
-| `TCPSER_DASH_TRAFFIC` | `1` = include payload bytes in the traffic feed | off |
+| `TCPSER_DASH_TRAFFIC` | `1`, `true`, `yes` or `on` enables web payloads. `--no-web-traffic` overrides this. | off |
 | `TCPSER_DASH_NAME` | BBS name shown in the dashboard header | `TCPSER` |
 | `TCPSER_IP232_BIND` | bind address of the `-v` listener | `127.0.0.1` |
 | `TCPSER_TUI_PHOSPHOR` | terminal dashboard palette `color`/`green`/`amber`/`white` | `color` |
 | `TCPSER_TUI_ASCII` | `1` = ASCII glyphs in the terminal dashboard | off |
 
-Each has a long option / config key (`--blocklist`, `--web-bind`, `--web-token`, `--web-traffic`,
-`--name`, `--ip232-bind`, `--phosphor`, `--ascii`) that takes precedence over the variable.
+Each has a long option / config key (`--blocklist`, `--web-bind`, `--web-token`, `--web-view-token`, `--web-traffic`,
+`--name`, `--listen-bind`, `--ip232-bind`, `--phosphor`, `--ascii`) that takes precedence over the variable.
 
 </details>
 

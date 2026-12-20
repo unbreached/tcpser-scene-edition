@@ -23,6 +23,8 @@
 #include <fcntl.h>
 
 #include "dashboard.h"
+#include "webserver.h"
+#include "debug.h"
 #include "tui.h"
 #include <sys/time.h>
 
@@ -146,8 +148,10 @@ static void put_right(int row, int col, int color, const char *s, int width) {
 
 static int g_sel_line = -1;      /* line picked with a digit key; -1 = follow the caller */
 static int g_confirm_line = -1;  /* line a pending Y/N question is about */
+static unsigned g_confirm_gen;
 static char g_confirm_ip[20];    /* address a pending allow / disallow question is about */
 static int target_line(void);
+static const char *line_label(const dash_line_t *l);
 
 /* ---- pages ----------------------------------------------------------------
  * The main screen is a small network operations wall for one BBS gateway:
@@ -228,22 +232,21 @@ static void build_flow(flow_node_t *n, time_t now) {
   int nblk = blocklist_count();
   const char *gate = "OPEN";
   const char *dev = "-"; const char *peer = ""; int speed = 0, dtr = 0;
-  for(int i = 0; i < DASH_MAX_LINES; i++) {
-    dash_line_t *l = &g_dash.lines[i];
-    if(!l->inited) continue;
-    if(dev[0] == '-') {
-      dev = l->device; speed = l->speed;
-      modem_config *c = (modem_config *)l->cfg;
-      if(c) gate = c->gate_mode == 1 ? "BACKSPACE" : c->gate_mode == 2 ? "PASSWORD" : "OPEN";
-    }
-    if(l->dtr) dtr = 1;
-    if(l->connected && !peer[0]) { peer = l->peer_ip; dev = l->device; speed = l->speed; }
+  int line = target_line(), port = g_dash.port;
+  if(line >= 0) {
+    dash_line_t *l = &g_dash.lines[line];
+    const modem_config *c = l->cfg;
+    dev = l->device; speed = l->speed; dtr = l->dtr;
+    if(l->connected) peer = l->peer_ip;
+    gate = c->gate_mode == 1 ? "BACKSPACE" : c->gate_mode == 2 ? "PASSWORD" : "OPEN";
+    port = l->caller_port ? l->caller_port : c->listen_count ? c->listen_ports[0] : 0;
   }
   int attempt = now - g_dash.last_attempt <= 2, drop = now - g_dash.last_drop <= 3;
   int gfail = now - g_dash.last_gate_fail <= 3, gpass = now - g_dash.last_gate_pass <= 3;
 
   n[0] = (flow_node_t){ "CALLERS", "", "", on || attempt ? TC_ACCENT : TC_FRAME, TC_VALUE };
-  snprintf(n[0].detail, sizeof(n[0].detail), "TCP :%d", g_dash.port);
+  if(port) snprintf(n[0].detail, sizeof(n[0].detail), "TCP :%d", port);
+  else snprintf(n[0].detail, sizeof(n[0].detail), "NO ROUTE");
   snprintf(n[0].status, sizeof(n[0].status), "%lu CALLS", g_dash.total_connections);
 
   n[1] = (flow_node_t){ "SHIELD", "", "", drop ? TC_BAD : TC_FRAME, g_dash.blocked ? TC_BAD : TC_DIM };
@@ -256,7 +259,7 @@ static void build_flow(flow_node_t *n, time_t now) {
 
   n[3] = (flow_node_t){ "MODEM", "", "", on ? TC_ACCENT : TC_FRAME, on ? TC_ACCENT : TC_DIM };
   snprintf(n[3].detail, sizeof(n[3].detail), "%d/%d ONLINE", on, total);
-  snprintf(n[3].status, sizeof(n[3].status), "%s", on ? (peer[0] ? peer : "CARRIER") : "IDLE");
+  snprintf(n[3].status, sizeof(n[3].status), "%s", peer[0] ? peer : line >= 0 ? line_label(&g_dash.lines[line]) : "IDLE");
 
   n[4] = (flow_node_t){ "C64 BBS", "", "", on ? TC_ACCENT : dtr ? TC_OK : TC_FRAME, dtr ? TC_OK : TC_DIM };
   snprintf(n[4].detail, sizeof(n[4].detail), "%.14s", dev);
@@ -515,14 +518,29 @@ static void scanner(int row, int col, int n, int phase, int mirror) {
     else tui_putn(row, col + i, TC_FRAME, U("\xc2\xb7", "."), 1);
   }
 }
+static const char *line_label(const dash_line_t *l) {
+  switch(l->phase) {
+    case DASH_CONNECTED: return "ONLINE";
+    case DASH_GATING: return "GATING";
+    case DASH_RINGING: return "RINGING";
+    case DASH_DIALING: return "DIALING";
+    default:
+      if(dashboard_line_ready(l)) return "IDLE";
+      return ((modem_config *)l->cfg)->dce_data.is_ip232 ? "WAIT EMU" : "RETRY";
+  }
+}
+
 static void draw_session(int top, int left, int h, int w) {
   int total = 0, on = lines_online(&total);
   int phase = anim_phase();
   tui_box_c(top, left, h, w, on ? "SESSION" : "SESSION", on ? TC_REV_ACCENT : TC_REV_INFO);
-  const char *word = on ? "ONLINE" : "STANDBY";
+  int pending = target_line();
+  const dash_line_t *waiting = !on && pending >= 0 && g_dash.lines[pending].phase != DASH_IDLE ?
+                               &g_dash.lines[pending] : NULL;
+  const char *word = on ? "ONLINE" : waiting ? line_label(waiting) : "STANDBY";
   int bw = big_width(word), inner = w - 4;
   int brow = top + 1 + (h - 2 - 4) / 2;                 /* banner (3 rows) + info row, centred */
-  if(bw <= inner) big_text(brow, left + 2 + (inner - bw) / 2, on ? TC_ACCENT : TC_INFO, word);
+  if(!waiting && bw <= inner) big_text(brow, left + 2 + (inner - bw) / 2, on ? TC_ACCENT : TC_INFO, word);
   else put_center(brow + 1, left + 2, inner, on ? TC_REV_ACCENT : TC_INFO, word);
   char info[160], b1[32], b2[32], b3[32];
   int irow = brow + 3;
@@ -543,6 +561,9 @@ static void draw_session(int top, int left, int h, int w) {
     tui_put(top + h - 1, lc, TC_ACCENT, " ");
     tui_put(top + h - 1, lc + 1, (phase & 2) ? TC_ACCENT : TC_DIM, tui_glyph(G_DOT_ON));
     tui_put(top + h - 1, lc + 2, TC_ACCENT, " CARRIER DETECT ");
+  } else if(waiting) {
+    snprintf(info, sizeof(info), "LINE %d  %s  %s", pending, waiting->peer_ip, waiting->reason);
+    put_center(irow, left + 2, inner, TC_WARN, info);
   } else {
     /* who was here last, and how long ago */
     const dash_history_entry_t *last = NULL;
@@ -578,12 +599,12 @@ static void line_leds(const dash_line_t *l, int phase, int *on, int *color) {
   time_t now = time(NULL);
   const modem_config *c = (const modem_config *)l->cfg;
   int tx = l->connected && now - g_dash.last_caller_tx <= 1, rx = l->connected && now - g_dash.last_caller_rx <= 1;
-  on[0] = 1;                         color[0] = TC_OK;
+  on[0] = dashboard_line_ready(l);                         color[0] = TC_OK;
   on[1] = l->dtr;                    color[1] = TC_OK;
   on[2] = tx && (phase & 1);         color[2] = TC_ACCENT2;
   on[3] = rx && !(phase & 1);        color[3] = TC_ACCENT;
-  on[4] = l->connected;              color[4] = TC_WARN;
-  on[5] = l->connected;              color[5] = TC_ACCENT;
+  on[4] = c && c->is_off_hook;              color[4] = TC_WARN;
+  on[5] = l->dcd;              color[5] = TC_ACCENT;
   on[6] = c && c->s[0] > 0;          color[6] = TC_WARN;
   on[7] = l->speed >= 2400;          color[7] = TC_OK;
 }
@@ -621,12 +642,12 @@ static void draw_lines_panel(int top, int left, int h, int w) {
     snprintf(line, sizeof(line), "%2d", i); tui_put(r, x, TC_VALUE, line);
     tui_putn(r, c_dev, TC_VALUE, short_dev(l->device), devw);
     if(show_baud) { snprintf(line, sizeof(line), "%5d", l->speed); tui_put(r, c_spd, TC_VALUE, line); }
-    if(show_state) tui_put(r, c_st, l->connected ? TC_REV_ACCENT : TC_DIM, l->connected ? " ONLINE " : "IDLE");
-    if(l->connected) {
+    if(show_state) tui_put(r, c_st, l->connected ? TC_REV_ACCENT : l->phase == DASH_IDLE ? TC_DIM : TC_WARN, line_label(l));
+    if(dashboard_line_has_call(l)) {
       snprintf(line, sizeof(line), "%-16.16s", l->peer_ip);
       put_clip(r, c_call, allowlist_has(l->peer_ip) ? TC_OK : TC_VALUE, line, led_col - 1);
-      if(show_dur) { snprintf(line, sizeof(line), "%5s", fmt_dur((int)(time(NULL) - l->session_start), b1, sizeof(b1))); tui_put(r, c_dur, TC_VALUE, line); }
-    } else if(!show_state) put_clip(r, c_call, TC_DIM, "IDLE", led_col - 1);
+      if(l->connected && show_dur) { snprintf(line, sizeof(line), "%5s", fmt_dur((int)(time(NULL) - l->session_start), b1, sizeof(b1))); tui_put(r, c_dur, TC_VALUE, line); }
+    } else if(!show_state) put_clip(r, c_call, TC_DIM, line_label(l), led_col - 1);
     put_leds(r, led_col, l, phase);
     r++; shown++;
   }
@@ -664,14 +685,14 @@ static void draw_lines_box(int top, int *next) {
     snprintf(line, sizeof(line), "%2d", i); tui_put(r, X + C_LN, TC_VALUE, line);
     put_padded(r, X + C_DEV, TC_VALUE, l->device, 14);
     snprintf(line, sizeof(line), "%5d", l->speed); tui_put(r, X + C_SPD, TC_VALUE, line);
-    put_padded(r, X + C_ST, l->connected ? TC_REV_ACCENT : TC_DIM, l->connected ? " ONLINE" : "IDLE", 8);
+    put_padded(r, X + C_ST, l->connected ? TC_REV_ACCENT : l->phase == DASH_IDLE ? TC_DIM : TC_WARN, line_label(l), 8);
+    if(dashboard_line_has_call(l)) put_padded(r, X + C_CALL, allowlist_has(l->peer_ip) ? TC_OK : TC_VALUE, l->peer_ip, 16);
     if(l->connected) {
-      put_padded(r, X + C_CALL, allowlist_has(l->peer_ip) ? TC_OK : TC_VALUE, l->peer_ip, 16);
       put_right(r, X + C_DUR, TC_VALUE, fmt_dur((int)(time(NULL) - l->session_start), b1, sizeof(b1)), 5);
       put_right(r, X + C_IN, TC_ACCENT, fmt_bytes(l->bytes_in, b1, sizeof(b1)), 6);
       put_right(r, X + C_OUT, TC_ACCENT2, fmt_bytes(l->bytes_out, b1, sizeof(b1)), 7);
     }
-    tui_put(r, X + C_DCD + 1, l->connected ? TC_OK : TC_DIM, tui_glyph(l->connected ? G_DOT_ON : G_DOT_OFF));
+    tui_put(r, X + C_DCD + 1, l->dcd ? TC_OK : TC_DIM, tui_glyph(l->dcd ? G_DOT_ON : G_DOT_OFF));
     tui_put(r, X + C_DTR + 1, l->dtr ? TC_OK : TC_DIM, tui_glyph(l->dtr ? G_DOT_ON : G_DOT_OFF));
     if(W >= 108) put_leds(r, W - 2 - NLED * 3, l, anim_phase());   /* the modem lights, when there is room */
     r++; shown++;
@@ -966,6 +987,7 @@ static void render_throttled(void) {
 static int target_line(void) {
   if(g_sel_line >= 0 && g_sel_line < DASH_MAX_LINES && g_dash.lines[g_sel_line].inited) return g_sel_line;
   for(int i = 0; i < DASH_MAX_LINES; i++) if(g_dash.lines[i].inited && g_dash.lines[i].connected) return i;
+  for(int i = 0; i < DASH_MAX_LINES; i++) if(g_dash.lines[i].inited && g_dash.lines[i].phase != DASH_IDLE) return i;
   for(int i = 0; i < DASH_MAX_LINES; i++) if(g_dash.lines[i].inited) return i;
   return -1;
 }
@@ -1084,13 +1106,12 @@ void dashboard_event(int type, unsigned char *data, int len) {
 
   time_t now = time(NULL);
   {
-    /* attribute session bytes to the connected line (one line connected is the common case) */
-    int li = t_line;   /* the calling thread's own line, when it has one */
-    if(li < 0 || li >= DASH_MAX_LINES || !g_dash.lines[li].connected) {
-      for(li = 0; li < DASH_MAX_LINES; li++) if(g_dash.lines[li].inited && g_dash.lines[li].connected) break;
-    }
-    if(li < DASH_MAX_LINES) {
-      if(type == 16) g_dash.lines[li].bytes_in += (unsigned long)len; else g_dash.lines[li].bytes_out += (unsigned long)len;
+    /* A banner, gate or BUSY response has no connected line yet.
+     * Never charge its traffic to another caller. */
+    int li = t_line;
+    if(li >= 0 && li < DASH_MAX_LINES && g_dash.lines[li].connected) {
+      if(type == TRACE_IP_IN) g_dash.lines[li].bytes_in += (unsigned long)len;
+      else g_dash.lines[li].bytes_out += (unsigned long)len;
     }
   }
   series_bytes(type == 16, len);
@@ -1107,6 +1128,13 @@ void dashboard_event(int type, unsigned char *data, int len) {
     g_dash.last_caller_tx = now; /* BBS data goes to caller */
   }
 
+  /* Stats and CSV do not need a copy of the session. A metadata-only
+   * web console still gets the byte counts and direction. */
+  int capture = g_term_raw || webserver_traffic_enabled();
+  if(!capture && !webserver_get_port()) {
+    pthread_mutex_unlock(&dash_mutex);
+    return;
+  }
   /* Try to append to previous line if same direction and room left */
   int prev_idx = (g_dash.traffic_head - 1 + DASH_TRAFFIC_LINES) % DASH_TRAFFIC_LINES;
   dash_traffic_line_t *prev = &g_dash.traffic[prev_idx];
@@ -1116,7 +1144,7 @@ void dashboard_event(int type, unsigned char *data, int len) {
     int cplen = len;
     if(prev->rawlen + cplen > (int)sizeof(prev->raw))
       cplen = (int)sizeof(prev->raw) - prev->rawlen;
-    memcpy(prev->raw + prev->rawlen, data, (size_t)cplen);
+    if(capture) memcpy(prev->raw + prev->rawlen, data, (size_t)cplen);
     prev->rawlen += cplen;
     prev->bytes += len;
   } else {
@@ -1128,7 +1156,7 @@ void dashboard_event(int type, unsigned char *data, int len) {
       default: snprintf(t->dir, sizeof(t->dir), "???"); break;
     }
     int cplen = len > (int)sizeof(t->raw) ? (int)sizeof(t->raw) : len;
-    memcpy(t->raw, data, (size_t)cplen);
+    if(capture) memcpy(t->raw, data, (size_t)cplen);
     t->rawlen = cplen;
     t->bytes = len;
     t->type = type;
@@ -1189,22 +1217,67 @@ void dashboard_line_init(int idx, const char *device, int speed, void *cfg) {
   l->inited = 1;
   snprintf(l->device, sizeof(l->device), "%s", device ? device : "?");
   l->speed = speed;
-  l->dtr = 1;
+  l->dtr = !((modem_config *)cfg)->dce_data.is_ip232;
+  l->reason = "ready";
   l->cfg = cfg;
   if(!g_dash.modem_cfg) g_dash.modem_cfg = cfg;
   pthread_mutex_unlock(&dash_mutex);
 }
 
-void dashboard_line_state(int idx, int connected, const char *peer_ip) {
+const char *dashboard_phase_name(dash_phase_t phase) {
+  static const char *names[DASH_PHASES] = {"idle", "gating", "ringing", "dialing", "connected"};
+  return phase >= 0 && phase < DASH_PHASES ? names[phase] : "unknown";
+}
+
+/* Called with the dashboard lock held. Device attachment is independent
+ * of the call phase (an ip232 caller can ring while VICE is offline). */
+int dashboard_line_ready(const dash_line_t *l) {
+  const modem_config *c = l->cfg;
+  return c && c->dce_data.is_connected;
+}
+
+int dashboard_line_has_call(const dash_line_t *l) {
+  return l->phase == DASH_GATING || l->phase == DASH_RINGING || l->connected;
+}
+
+void dashboard_line_dcd(int idx, int dcd) {
+  if(!g_dash.enabled || idx < 0 || idx >= DASH_MAX_LINES) return;
+  pthread_mutex_lock(&dash_mutex);
+  g_dash.lines[idx].dcd = dcd;
+  pthread_mutex_unlock(&dash_mutex);
+}
+
+/* Only the bridge writes transitions, including those from AT commands. */
+void dashboard_line_phase(int idx, dash_phase_t phase, const char *reason) {
   if(!g_dash.enabled || idx < 0 || idx >= DASH_MAX_LINES) return;
   pthread_mutex_lock(&dash_mutex);
   dash_line_t *l = &g_dash.lines[idx];
-  if(!l->inited) l->inited = 1;
-  l->connected = connected;
-  if(connected) {
-    snprintf(l->peer_ip, sizeof(l->peer_ip), "%s", peer_ip ? peer_ip : "?");
-    l->session_start = time(NULL);
+  modem_config *c = l->cfg;
+  if(!c) { pthread_mutex_unlock(&dash_mutex); return; }
+  time_t now = time(NULL);
+  if(phase == DASH_GATING || phase == DASH_DIALING || phase == DASH_IDLE) {
+    l->outbound = phase == DASH_DIALING;
     l->bytes_in = l->bytes_out = 0;
+    l->session_start = 0;
+    l->caller_port = 0;
+    l->peer_ip[0] = 0;
+  }
+  l->phase = phase;
+  l->reason = reason;
+  l->connected = phase == DASH_CONNECTED;
+  l->speed = c->dce_data.port_speed;
+  if(dashboard_line_has_call(l)) {
+    if(phase == DASH_GATING || l->call_gen != c->line_data.gen) {
+      l->call_start = now;
+      l->call_gen = c->line_data.gen;
+    }
+    snprintf(l->peer_ip, sizeof(l->peer_ip), "%s", c->line_data.peer_ip);
+    l->caller_port = c->line_data.caller_port;
+    if(l->connected) {
+      l->outbound = c->conn_type == MDM_CONN_OUTGOING;
+      l->session_start = now;
+      l->bytes_in = l->bytes_out = 0;
+    }
   }
   sync_legacy_from_lines();
   render();
@@ -1235,7 +1308,10 @@ void dashboard_line_closed(int idx) {
     g_dash.history_head = (g_dash.history_head + 1) % DASH_HISTORY_LINES;
     if(g_dash.history_count < DASH_HISTORY_LINES) g_dash.history_count++;
   }
-  l->connected = 0; l->peer_ip[0] = 0;
+  l->phase = DASH_IDLE; l->reason = "disconnected";
+  l->connected = l->outbound = l->caller_port = 0;
+  l->session_start = 0; l->peer_ip[0] = 0;
+  l->bytes_in = l->bytes_out = 0;
   sync_legacy_from_lines();
   render();
   pthread_mutex_unlock(&dash_mutex);
@@ -1368,8 +1444,9 @@ void dashboard_check_keyboard(void) {
         switch(pending) {
           case 'h':
             /* the prompt named a caller: do not hang up somebody else who got the line meanwhile */
-            if(!g_dash.lines[g_confirm_line].connected || strcmp(g_dash.lines[g_confirm_line].peer_ip, g_confirm_ip) != 0) { set_msg("LINE %d HAS A DIFFERENT CALLER NOW: NOT HUNG UP", g_confirm_line); break; }
-            line_msg(g_confirm_line, MSG_HANGUP); set_msg("HANG UP REQUESTED ON LINE %d", g_confirm_line); break;
+            if(!dashboard_line_has_call(&g_dash.lines[g_confirm_line]) || g_dash.lines[g_confirm_line].call_gen != g_confirm_gen) { set_msg("LINE %d HAS A DIFFERENT CALLER NOW: NOT HUNG UP", g_confirm_line); break; }
+            ((modem_config *)g_dash.lines[g_confirm_line].cfg)->hangup_gen = g_confirm_gen;
+            line_msg(g_confirm_line, MSG_CALL_HANGUP); set_msg("HANG UP REQUESTED ON LINE %d", g_confirm_line); break;
           case 'r': line_msg(g_confirm_line, MSG_RESET); set_msg("LINE %d: MODEM RESET SENT (ATZ)", g_confirm_line); break;
           case 'u': { int n = blocklist_unblock_all_timed(); set_msg("CLEARED %d TIMED BLOCK(S)", n); break; }
           case 'a': { int rc = allowlist_add(g_confirm_ip);
@@ -1389,7 +1466,8 @@ void dashboard_check_keyboard(void) {
       case 'h': case 'H': {
         int t = target_line();
         char q[80];
-        if(t >= 0 && g_dash.lines[t].connected) {
+        if(t >= 0 && dashboard_line_has_call(&g_dash.lines[t])) {
+          g_confirm_gen = g_dash.lines[t].call_gen;
           snprintf(q, sizeof(q), "HANG UP LINE %d (%s)", t, g_dash.lines[t].peer_ip);
           snprintf(g_confirm_ip, sizeof(g_confirm_ip), "%.19s", g_dash.lines[t].peer_ip);
           g_confirm_line = t; ask_confirm('h', q);
@@ -1461,12 +1539,12 @@ void dashboard_save_stats(const char *path) {
    * cut mid-save cannot leave a truncated stats file. The persisted history
    * includes caller IP addresses (PII): created owner-only from the start. */
   char tmp[600];
-  snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-  int sfd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
-  if(sfd < 0) return;
-  (void)fchmod(sfd, S_IRUSR | S_IWUSR);
+  snprintf(tmp, sizeof(tmp), "%s.tmp.XXXXXX", path);
+  int sfd = mkstemp(tmp);
+  if(sfd < 0) { ELOG(LOG_ERROR, "Cannot create stats file for %s", path); return; }
+  set_cloexec(sfd);
   f = fdopen(sfd, "w");
-  if(!f) { close(sfd); return; }
+  if(!f) { close(sfd); unlink(tmp); return; }
   pthread_mutex_lock(&dash_mutex);
   fprintf(f, "# TCPSER statistics (auto-saved)\n");
   fprintf(f, "connections=%lu\n", g_dash.total_connections);
@@ -1491,8 +1569,11 @@ void dashboard_save_stats(const char *path) {
     }
   }
   pthread_mutex_unlock(&dash_mutex);
-  if(fclose(f) == 0) (void)rename(tmp, path);
-  else (void)unlink(tmp);
+  int failed = ferror(f);
+  if(fclose(f) != 0 || failed || rename(tmp, path) != 0) {
+    LOG(LOG_ERROR, "Cannot save stats to %s", path);
+    unlink(tmp);
+  }
 }
 
 /* Byte counters of the call currently on a line (for the connection log). */
@@ -1541,6 +1622,12 @@ void dashboard_load_stats(const char *path) {
       }
     }
   }
+  /* Files store newest first. The ring's newest slot is head - 1. */
+  for(int i = 0, j = g_dash.history_count - 1; i < j; i++, j--) {
+    dash_history_entry_t swap = g_dash.history[i];
+    g_dash.history[i] = g_dash.history[j];
+    g_dash.history[j] = swap;
+  }
   pthread_mutex_unlock(&dash_mutex);
   fclose(f);
 }
@@ -1548,7 +1635,7 @@ void dashboard_load_stats(const char *path) {
 void dashboard_autosave(void) {
   time_t now;
   if(!g_stats_path[0]) return;
-  now = time(NULL);
+  now = mono_now();
   if(g_last_autosave == 0) g_last_autosave = now;
   if((now - g_last_autosave) >= AUTOSAVE_INTERVAL) {
     g_last_autosave = now;

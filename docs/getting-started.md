@@ -40,11 +40,13 @@ on one machine. Open three terminals.
 **Terminal 1, tcpser:**
 
 ```bash
-./tcpser -v 25232 -p 6400 -x -l 4
+./tcpser -v 25232 -p 6400 --listen-bind 127.0.0.1 -x -H 8080 -l 4
 ```
 
 `-v 25232` is the "C64" side, `-p 6400` is where callers come in, `-x` is the
-BACKSPACE-twice bot gate, `-l 4` logs at info level to stderr.
+BACKSPACE-twice bot gate and `-l 4` enables informational logs.
+`--listen-bind 127.0.0.1` keeps the caller port local for this exercise.
+Watch the call on the [web console](http://127.0.0.1:8080/).
 
 **Terminal 2, the C64 (a plain TCP client typing AT commands):**
 
@@ -215,11 +217,16 @@ banner         = /usr/local/share/tcpser/prelogin.seq
 granted        = /usr/local/share/tcpser/accessgranted.seq
 ```
 
-Validate it, then install:
+All launches check the configuration before opening logs or listeners.
+Running `tcpser` without arguments only checks the default config and exits.
+Use `tcpser doctor --config FILE` while the service is stopped to check
+port availability and serial device permissions too.
+
+Install and check the service configuration with these commands.
 
 ```bash
 sudo make install
-sudo install -d /etc/tcpser && sudo cp /usr/local/share/tcpser/tcpser.conf /etc/tcpser/
+sudo install -d /etc/tcpser && sudo cp -n /usr/local/share/tcpser/tcpser.conf /etc/tcpser/
 sudo nano /etc/tcpser/tcpser.conf
 tcpser check --config /etc/tcpser/tcpser.conf       # prints what would run, exit 0, or 2 with the line number
 ```
@@ -233,8 +240,8 @@ sudo systemctl enable --now tcpser
 journalctl -u tcpser -f
 ```
 
-The unit runs `tcpser check` first, so a typo gives one clear message in the
-journal instead of a restart loop. Secrets (a gate password, the web token) go
+Startup runs the same checks as `tcpser check`. The unit skips automatic
+restart on a configuration error (exit 2). Secrets (a gate password, the web token) go
 in `/etc/tcpser/tcpser.env` as `TCPSER_GATE_PASSWORD=...` /
 `TCPSER_DASH_TOKEN=...`, referenced from the config as
 `password = env:TCPSER_GATE_PASSWORD`.

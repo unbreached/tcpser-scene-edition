@@ -1,5 +1,5 @@
 .\"                                      Hey, EMACS: -*- nroff -*-
-.TH TCPSER 1 "November 2026" "tcpser 1.4.3"
+.TH TCPSER 1 "December 20, 2026" "tcpser 1.5.0"
 .SH NAME
 tcpser \- Hayes compatible modem emulator over TCP/IP
 .SH SYNOPSIS
@@ -16,6 +16,9 @@ tcpser \- Hayes compatible modem emulator over TCP/IP
 \-\-config \fIfile\fP [\fIoverrides\fP]
 .br
 .B tcpser check
+[\fIsame options\fP]
+.br
+.B tcpser doctor
 [\fIsame options\fP]
 .br
 .B tcpser help
@@ -38,7 +41,7 @@ exits with status 2.
 .SS "General"
 .TP
 \fB\-\-config\fP \fIFILE\fP
-Read options from a config file (\fBkey = value\fP, one per line, \fB[line]\fP sections for each modem; \fBtcpser help config\fP prints a template). Flags given on the command line are applied after the file.
+Read options from a config file (\fBkey = value\fP, one per line, \fB[line]\fP sections for each modem; \fBtcpser help config\fP prints a template). Place overrides after \fB\-\-config FILE\fP.
 .TP
 \fB\-h\fP, \fB\-\-help\fP
 Help. \fBtcpser help config\fP prints a config template, \fBhelp markdown\fP / \fBhelp man\fP the option tables.
@@ -72,6 +75,9 @@ On\-connect caller speed menu for CBase: \fBspeed=pokeval\fP pairs, e.g. \fB\-b 
 \fB\-p\fP, \fB\-\-listen\fP \fIPORT[:MODEMS]\fP
 TCP listen port (default 6400, all modems). Repeatable; \fB\-p 23:0,1 \-p 64128:2\fP routes ports to specific lines.
 .TP
+\fB\-\-listen\-bind\fP \fIADDR\fP
+IPv4 address for all caller ports (default \fB0.0.0.0\fP). Use \fB127.0.0.1\fP for local testing. Also the environment variable \fBTCPSER_LISTEN_BIND\fP.
+.TP
 \fB\-n\fP, \fB\-\-phonebook\fP \fINUM=HOST:PORT\fP
 Phone book entry for \fBATD<number>\fP, e.g. \fB\-n 5551212=bbs.example.com:23\fP. Repeatable.
 .TP
@@ -83,7 +89,7 @@ Direct connection to \fBHOST:PORT\fP (\fB:\fP alone = receiver mode).
 Require BACKSPACE twice before the modem rings (bots never send it).
 .TP
 \fB\-k\fP, \fB\-\-password\fP \fIPASSWORD\fP
-Require a password before the modem rings. \fB\-k env:VAR\fP reads it from the environment so it never shows in \fBps\fP.
+Require a password before the modem rings (1–63 printable ASCII characters, case insensitive). \fB\-k env:VAR\fP reads it from the environment so it never shows in \fBps\fP.
 .TP
 \fB\-\-no\-gate\fP
 No gate on this line. A further \fB\-d\fP/\fB\-v\fP line inherits the gate of the line before it; this switches it off again. In a config file, \fBbackspace\-gate = no\fP does the same.
@@ -162,16 +168,22 @@ Terminal dashboard on stderr (needs a tty). \fBTCPSER_TUI_PHOSPHOR\fP, \fBTCPSER
 Web console and Prometheus \fB/metrics\fP on \fBPORT\fP. Binds \fB127.0.0.1\fP unless \fB\-\-web\-bind\fP says otherwise.
 .TP
 \fB\-\-web\-bind\fP \fIADDR\fP
-Bind address of the web console (default \fB127.0.0.1\fP; expose only behind nginx + TLS). Also the environment variable \fBTCPSER_DASH_BIND\fP.
+IPv4 address of the web console (default \fB127.0.0.1\fP). Non\-loopback addresses require a token. Use a TLS proxy for remote access. Also the environment variable \fBTCPSER_DASH_BIND\fP.
 .TP
 \fB\-\-web\-token\fP \fITOKEN\fP
-Require \fB?token=TOKEN\fP once to sign in to the web console (letters, digits, \fB\-\fP, \fB_\fP, \fB.\fP). Prefer the environment variable: a token on the command line is visible in \fBps\fP. Also the environment variable \fBTCPSER_DASH_TOKEN\fP.
+Require a web console token (1–127 letters, digits, \fB\-\fP, \fB_\fP, \fB.\fP). Prefer the environment variable because command\-line tokens are visible in \fBps\fP. Also the environment variable \fBTCPSER_DASH_TOKEN\fP.
+.TP
+\fB\-\-web\-view\-token\fP \fITOKEN\fP
+Separate token for read\-only access to console metadata and metrics. Requires a distinct operator token. Prefer the environment. Also the environment variable \fBTCPSER_DASH_VIEW_TOKEN\fP.
 .TP
 \fB\-\-web\-host\fP \fINAME[,NAME]\fP
 Host names the web console answers to when no token is set (comma separated). Without a token it otherwise accepts only an IP address or \fBlocalhost\fP in the \fBHost\fP header, which stops DNS\-rebinding attacks from web pages. Also the environment variable \fBTCPSER_DASH_HOST\fP.
 .TP
 \fB\-\-web\-traffic\fP
-Include payload content in the web traffic feed (callers' keystrokes; keep it behind a token). Also the environment variable \fBTCPSER_DASH_TRAFFIC\fP.
+Include session content in the web traffic feed. Requires a token and a loopback web listener. BBS logins may be visible. Also the environment variable \fBTCPSER_DASH_TRAFFIC\fP.
+.TP
+\fB\-\-no\-web\-traffic\fP
+Disable web payload previews. In a config file, \fBweb\-traffic = no\fP does the same.
 .TP
 \fB\-\-name\fP \fINAME\fP
 BBS name shown in the web console header. Also the environment variable \fBTCPSER_DASH_NAME\fP.
@@ -187,10 +199,10 @@ Draw the terminal dashboard with ASCII glyphs even in a UTF\-8 locale. Also the 
 .SS "Files"
 .TP
 \fB\-\-blocklist\fP \fIFILE\fP
-Persistent IP blocklist (default \fBtcpser.blocklist\fP in the working directory). Also the environment variable \fBTCPSER_BLOCKLIST\fP.
+Absolute path to the persistent IP blocklist (default \fBtcpser.blocklist\fP in the working directory). Also the environment variable \fBTCPSER_BLOCKLIST\fP.
 .TP
 \fB\-\-allowlist\fP \fIFILE\fP
-Allowlist of IPs that are never blocked or rate limited; they still pass the gate like everyone else (default \fBtcpser.allowlist\fP in the working directory). Also the environment variable \fBTCPSER_ALLOWLIST\fP.
+Absolute path to the list of IPs exempt from blocks and rate limits. They still pass the gate (default \fBtcpser.allowlist\fP in the working directory). Also the environment variable \fBTCPSER_ALLOWLIST\fP.
 .TP
 \fB\-\-ip232\-bind\fP \fIADDR\fP
 Bind address of the \fB\-v\fP (ip232) listener (default \fB127.0.0.1\fP). Also the environment variable \fBTCPSER_IP232_BIND\fP.
@@ -198,6 +210,21 @@ Bind address of the \fB\-v\fP (ip232) listener (default \fB127.0.0.1\fP). Also t
 \fB\-Z\fP, \fB\-\-analyze\fP
 RS232 analyzer: diagnose adapter wiring (needs \fB\-d\fP).
 .\" options:end
+.SH STARTUP
+Every launch validates the options and checks for overlapping caller, ip232
+and console listeners before opening logs or sockets. A configuration
+error exits with status 2.
+.PP
+With no arguments, tcpser checks the default configuration and exits without
+starting the modem. If set, TCPSER_CONFIG selects the file. Otherwise tcpser
+tries ./tcpser.conf, /etc/tcpser/tcpser.conf and /usr/local/etc/tcpser/tcpser.conf
+in order. If none exists it shows help. Explicit check and doctor commands
+with no options require a default configuration.
+.PP
+.B tcpser doctor
+also tests local port availability by binding without listening, and checks
+access to serial devices without opening them. An unavailable resource
+returns status 1. Stop the service before running doctor.
 .SH CONFIGURATION FILE
 .B tcpser \-\-config
 .I file
@@ -213,8 +240,7 @@ section is one modem and must contain
 or
 .BR ip232 .
 Per-line settings (speed, init, gate, screens, watchdog) carry over to the
-next line unless changed. Flags given on the command line are applied after
-the file and override it. Secrets belong in the environment
+next line unless changed. Place command-line overrides after the file. Secrets belong in the environment
 .RB ( "password = env:VAR" ,
 .BR TCPSER_DASH_TOKEN ).
 .PP
@@ -290,9 +316,12 @@ Path to the persistent IP blocklist file.
 .B TCPSER_ALLOWLIST
 Path to the IP allowlist file.
 .TP
+.B TCPSER_LISTEN_BIND
+IPv4 address for caller ports (default 0.0.0.0). Use 127.0.0.1 for local testing.
+.TP
 .B TCPSER_DASH_BIND
 Bind address for the \fB\-H\fP web dashboard (default 127.0.0.1).  Set to
-0.0.0.0 to expose it on all interfaces.
+0.0.0.0 for all interfaces. Non-loopback addresses require a token.
 .TP
 .B TCPSER_DASH_HOST
 Host names the web dashboard answers to when no token is set (comma
@@ -300,14 +329,20 @@ separated).  Without a token it otherwise accepts only an IP address or
 "localhost" in the Host header, which stops DNS rebinding from web pages.
 .TP
 .B TCPSER_DASH_TOKEN
-If set, the \fB\-H\fP web dashboard requires \fB?token=<value>\fP on every
-request (constant-time comparison).
+If set, enter the token on the dashboard sign-in form. Browser sessions
+expire after eight hours. F12 revokes the current session. Scripts can send
+the \fBX-Tcpser-Token\fP header. Use a TLS proxy for remote access.
+.TP
+.B TCPSER_DASH_VIEW_TOKEN
+A distinct viewer credential for status and metrics. It requires the operator
+token above. Viewers can see caller addresses but cannot see payloads or
+perform operator actions.
 .TP
 .B TCPSER_DASH_TRAFFIC
-If set to 1, the \fB\-H\fP web dashboard's live traffic feed includes an ASCII
-preview of payload CONTENT (otherwise only direction and byte counts are
-shown).  Payloads can contain what callers type into the BBS, so only enable
-this behind localhost and a token.
+If set to 1, the \fB\-H\fP web dashboard's live traffic feed includes a
+preview of session content (otherwise only direction and byte counts are
+shown).  Payloads can contain what callers type into the BBS, so this requires
+a loopback web listener and a token.
 .TP
 .B TCPSER_PEER_IP
 Set by tcpser in the environment of the \fB\-E\fP gate-success script; holds

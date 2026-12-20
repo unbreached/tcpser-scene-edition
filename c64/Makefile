@@ -48,7 +48,7 @@ TCPPORT  = 16901
 shot-live: $(PROG).prg
 	@test -x $(TCPSER) || { echo "build tcpser first: (cd .. && make)"; exit 1; }
 	rm -f shot.png
-	@TCPSER_BLOCKLIST=/tmp/tcpser-link-test.blocklist $(TCPSER) -v $(IP232) -p $(TCPPORT) -l 1 -i S0=1 & echo $$! > .tcpser.pid; sleep 1; \
+	@TCPSER_BLOCKLIST=/tmp/tcpser-link-test.blocklist $(TCPSER) -v $(IP232) -p $(TCPPORT) --listen-bind 127.0.0.1 -l 1 -i S0=1 & echo $$! > .tcpser.pid; sleep 1; \
 	( sleep 4; python3 -c "import socket,time; c=socket.create_connection(('127.0.0.1',$(TCPPORT))); time.sleep(6); c.close()" ) & \
 	$(X64) -default -silent +sound -warp -acia1 -acia1base 0xDE00 -acia1mode 1 -acia1irq 1 -myaciadev 0 \
 	  -rsdev1 127.0.0.1:$(IP232) -rsdev1ip232 -keybuf "a" -limitcycles 90000000 \
@@ -60,7 +60,7 @@ shot-live: $(PROG).prg
 # window open): press the keys yourself.
 run-live: $(PROG).prg
 	@test -x $(TCPSER) || { echo "build tcpser first: (cd .. && make)"; exit 1; }
-	@TCPSER_BLOCKLIST=/tmp/tcpser-link-test.blocklist $(TCPSER) -v $(IP232) -p $(TCPPORT) -l 4 -i S0=1 & echo $$! > .tcpser.pid; sleep 1; \
+	@TCPSER_BLOCKLIST=/tmp/tcpser-link-test.blocklist $(TCPSER) -v $(IP232) -p $(TCPPORT) --listen-bind 127.0.0.1 -l 4 -i S0=1 & echo $$! > .tcpser.pid; sleep 1; \
 	$(X64) -default -acia1 -acia1base 0xDE00 -acia1mode 1 -acia1irq 1 -myaciadev 0 \
 	  -rsdev1 127.0.0.1:$(IP232) -rsdev1ip232 -autostart $(PROG).prg; \
 	kill `cat .tcpser.pid` 2>/dev/null; rm -f .tcpser.pid /tmp/tcpser-link-test.blocklist

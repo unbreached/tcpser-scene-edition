@@ -5,10 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>tcpser console</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/style.css?v=150">
 </head>
 <body>
 <div class="crt" id="crt">
+<section class="scr locked" id="locked" aria-labelledby="sign-title" hidden>
+  <h1 class="scrt" id="sign-title"><span class="hi">TCPSER</span> CONSOLE SIGN-ON</h1>
+  <p>Enter the dashboard token for <strong id="sign-host"></strong>.</p>
+  <form class="entry" id="login" method="post">
+    <label class="lbl" for="token">TOKEN</label>
+    <input id="token" type="password" required autocomplete="current-password" spellcheck="false" aria-describedby="login-note">
+    <button class="act ok" type="submit">Sign in</button>
+  </form>
+  <p class="note" id="login-note" role="status">The console uses a session cookie. F12 signs you out.</p>
+</section>
+<main id="console">
 <!-- 5250-style system line: system · title · date/time -->
 <header class="sysline">
   <span class="sys" id="sysname">TCPSER</span>
@@ -28,8 +39,10 @@
 <!-- ===================== F2 STATUS ===================== -->
 <div class="page" data-page="status">
 <section class="scr" aria-labelledby="t-lines" data-c="tur">
-  <h2 class="scrt" id="t-lines"><span class="hi">LINES</span></h2>
-  <div class="cols"><pre class="rec hdr" aria-hidden="true">LN DEVICE            SPEED STATE    CALLER           DUR      IN     OUT  DCD DTR</pre>
+  <h2 class="scrt" id="t-lines"><span class="hi">LINES</span><span id="line-count" class="dim"></span></h2>
+  <div class="cols"><div class="rec hdr line" aria-hidden="true">
+    <span>LN</span><span>DEVICE</span><span>BAUD</span><span>STATE</span><span>PEER</span><span>DURATION</span><span>IN</span><span>OUT</span><span>DCD</span><span>DTR</span>
+  </div>
   <div id="lines"></div></div>
 </section>
 
@@ -81,7 +94,9 @@
 <div class="page" data-page="callers" hidden>
 <section class="scr tall" aria-labelledby="t-call" data-c="tur">
   <h2 class="scrt" id="t-call"><span class="hi">RECENT CALLERS</span> <span class="dim">NEWEST FIRST</span></h2>
-  <div class="cols"><pre class="rec hdr" aria-hidden="true">TIME     DATE       CALLER           RESULT        DUR     IN      OUT  ALLOWLIST</pre>
+  <div class="cols"><div class="rec hdr caller" aria-hidden="true">
+    <span>TIME</span><span>DATE</span><span>CALLER</span><span>RESULT</span><span>DURATION</span><span>IN</span><span>OUT</span><span>ALLOWLIST</span>
+  </div>
   <div id="callers"></div>
   <p class="empty" id="callers-empty">NO CALLS YET</p></div>
 </section>
@@ -90,15 +105,14 @@
 <!-- ===================== F4 TRAFFIC ===================== -->
 <div class="page" data-page="traffic" hidden>
 <section class="scr tall" aria-labelledby="t-traf" data-c="pnk">
-  <h2 class="scrt" id="t-traf"><span class="hi">LIVE TRAFFIC</span>
-    <span class="opts" role="group" aria-label="traffic view">
-      <button class="opt on" data-mode="petscii" type="button">PETSCII</button>
-      <button class="opt" data-mode="ascii" type="button">ASCII</button>
-      <button class="opt" data-mode="hex" type="button">HEX</button>
+  <h2 class="scrt" id="t-traf"><span class="hi">LIVE TRAFFIC</span></h2>
+    <div class="opts" role="group" aria-label="traffic view">
+      <button class="opt on" data-mode="petscii" type="button" aria-pressed="true">PETSCII</button>
+      <button class="opt" data-mode="ascii" type="button" aria-pressed="false">ASCII</button>
+      <button class="opt" data-mode="hex" type="button" aria-pressed="false">HEX</button>
       <button class="opt" id="pause" type="button" aria-pressed="false">HOLD</button>
-    </span>
-  </h2>
-  <p class="note" id="traffic-note" hidden>CONTENT HIDDEN. START TCPSER WITH TCPSER_DASH_TRAFFIC=1 (LOCALHOST + TOKEN ONLY) TO SHOW PAYLOADS.</p>
+    </div>
+  <p class="note" id="traffic-note" hidden>Only byte counts are shown. To preview content, use --web-traffic with a token on loopback. BBS logins may be visible.</p>
   <ol class="feed" id="feed"></ol>
   <p class="empty" id="feed-empty">NO TRAFFIC YET</p>
 </section>
@@ -132,20 +146,26 @@
   </section>
   <section class="scr" aria-labelledby="t-gate" data-c="yel">
     <h2 class="scrt" id="t-gate"><span class="hi">GATE</span></h2>
-    <dl class="kv">
+    <ul class="list" id="gate-lines"></ul>
+    <dl class="kv" id="gate-summary">
       <dt>MODE</dt><dd id="g-mode">-</dd>
       <dt>TIMEOUT</dt><dd class="num" id="g-timeout">-</dd>
       <dt>BLOCK AFTER</dt><dd class="num" id="g-fails">-</dd>
+    </dl>
+    <dl class="kv">
       <dt>RATE LIMIT</dt><dd>1 ATTEMPT / 5 S PER IP</dd>
     </dl>
   </section>
 </div>
 </div>
 
-<section class="scr locked" id="locked" hidden>
-  <h2 class="scrt"><span class="hi">SIGN-ON REQUIRED</span></h2>
-  <p>THIS CONSOLE IS TOKEN PROTECTED. OPEN <code>http://&lt;host&gt;:&lt;port&gt;/?token=YOUR_TOKEN</code> ONCE. THE BROWSER THEN KEEPS A SESSION COOKIE.</p>
-</section>
+<dialog id="confirm" aria-labelledby="question">
+  <p id="question"></p>
+  <div class="actions">
+    <button id="cancel" class="opt" type="button" autofocus>N=Cancel</button>
+    <button id="accept" class="act" type="button">Y=Confirm</button>
+  </div>
+</dialog>
 
 <!-- message line + function keys, bottom of the 5250 screen -->
 <div class="rule" aria-hidden="true"></div>
@@ -159,7 +179,8 @@
   <button type="button" data-f="F12">F12=Exit</button>
   <span class="ver dim">tcpser <span id="version">-</span></span>
 </footer>
+</main>
 </div>
-<script src="/app.js"></script>
+<script src="/app.js?v=150"></script>
 </body>
 </html>

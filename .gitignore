@@ -13,5 +13,6 @@ core
 .idea/
 src/*.d
 build/
+/dist/
 src/web_assets.c
 tests/__pycache__/

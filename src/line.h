@@ -13,6 +13,7 @@
 typedef struct line_config {
   _Atomic int fd;            /* read by ip_thread, written by bridge_task */
   int sfd;
+  int caller_port;             /* accepted TCP port, zero for outbound */
   _Atomic int is_connected;
   /* Per-connection telnet state. Used by the reader thread, the gate thread
    * and the bridge thread, so it is guarded by `lock`; `gen` is bumped on
