@@ -3,6 +3,7 @@
 
 #include <time.h>
 #include "petscii.h"
+#include "activity.h"
 
 #define DASH_TRANSITIONS 12
 #define DASH_VISITS 256
@@ -118,6 +119,7 @@ typedef struct {
   int history_head;
   int history_count;
 
+  activity_t activity;
   dash_analytics analytics;
   dash_line_t  lines[DASH_MAX_LINES];
   dash_event_t events[DASH_EVENTS];
@@ -170,6 +172,8 @@ void dashboard_line_dtr(int idx, int dtr);
 void dashboard_note(const char *fmt, ...);
 void dashboard_note_deferred(const char *text);   /* never blocks on the dashboard lock: for the logger */
 void dashboard_thread_line(int idx);              /* this thread carries the traffic of line idx */
+void dashboard_activity_tick(time_t now); /* caller holds the lock */
+void dashboard_stat_busy(void);
 void dashboard_stat_connection(const char *ip);
 void dashboard_stat_blocked(const char *ip);
 void dashboard_stat_gate(int passed, const char *ip);

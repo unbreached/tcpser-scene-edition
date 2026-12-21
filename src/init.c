@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdatomic.h>
 #include <stdarg.h>
 #include <stdlib.h>       // for exit,atoi
 #include <string.h>
@@ -34,6 +35,10 @@ static const char *config_files[ARGV_CAP];
 static int file_count;
 
 int busy_hold_seconds = 8;
+char maintenance_file[255];
+static atomic_int maintenance;
+int maintenance_enabled(void) { return atomic_load(&maintenance); }
+void maintenance_set(int enabled) { atomic_store(&maintenance, enabled); }
 
 static void usage_error(const char *name, const char *fmt, ...) __attribute__((format(printf, 2, 3), noreturn));
 static void usage_error(const char *name, const char *fmt, ...) {
@@ -138,6 +143,7 @@ void print_config_summary(FILE *out, modem_config cfg[], int modem_count, port_c
   fprintf(out, "\n");
   fprintf(out, "  TCPSER %s - %s%s\n", VERSION, EDITION, g_check_mode ? "   (check: configuration is valid)" : "   (preflight passed)");
   fprintf(out, "  ====================================\n");
+  if(maintenance_enabled()) fprintf(out, "  Maintenance: ON (new incoming calls paused)\n");
   for(int n = 0; n < file_count; n++) fprintf(out, "  Config:  %s\n", config_files[n]);
   fprintf(out, "  Ports:   %d configured\n", port_count);
   for(i = 0; i < port_count; i++) {
@@ -511,6 +517,15 @@ int init(int argc,
       case 'O':
         if(!optarg[0] || strlen(optarg) >= 256) usage_error(argv[0], "-O requires a path of 1..255 bytes");
         connlog_set_path(optarg);
+        break;
+      case LO_MAINTENANCE:
+        maintenance_set(1);
+        break;
+      case LO_MAINTENANCE_FILE:
+        if(strlen(optarg) >= sizeof(maintenance_file))
+          usage_error(argv[0], "--maintenance-file path is too long");
+        opt_readable(argv[0], opt, optarg, FALSE);
+        safe_strncpy(maintenance_file, optarg, sizeof(maintenance_file));
         break;
       case LO_BUSY_HOLD:
         busy_hold_seconds = opt_clamp(opt, opt_int(argv[0], opt, optarg), 0, 60);

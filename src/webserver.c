@@ -39,6 +39,7 @@
 #include "dashboard.h"
 #include "modem_core.h"
 #include "bridge.h"
+#include "init.h"
 #include "version.h"
 #include "debug.h"
 #include "secure_http.h"
@@ -156,17 +157,42 @@ static void gate_json(jbuf_t *b, const modem_config *cfg) {
             cfg ? cfg->gate_timeout : 0, cfg ? cfg->gate_max_fails : 0);
 }
 
+/* No caller identities. Keep the 90-day series out of the console's SSE feed. */
+static void activity_json(jbuf_t *b, int display, time_t now) {
+  dashboard_activity_tick(now);
+  const activity_t *a = &g_dash.activity;
+  jb_printf(b, "\"maintenance\":%s,\"activity\":{\"busy\":%lu,\"longest_s\":%u,"
+               "\"peak_day\":%u,\"peak_date\":%d,\"peak_24h\":%u,\"last\":",
+            maintenance_enabled() ? "true" : "false", a->busy, a->longest,
+            a->peak_day, a->peak_date, a->peak_24h);
+  if(a->last_end)
+    jb_printf(b, "{\"ago_s\":%lld,\"duration_s\":%u,\"bytes_in\":%lu,\"bytes_out\":%lu}",
+              now > a->last_end ? (long long)(now - a->last_end) : 0LL,
+              a->last_duration, a->last_in, a->last_out);
+  else jb_raw(b, "null");
+  if(display) {
+    jb_raw(b, ",\"days\":[");
+    for(int i = 0; i < ACTIVITY_DAYS; i++) {
+      const activity_day *d = &a->days[i];
+      jb_printf(b, "%s{\"date\":%d,\"answered\":%u,\"busy\":%u,\"occupied_s\":%u,\"capacity_s\":%u}",
+                i ? "," : "", d->date, d->answered, d->busy, d->occupied, d->capacity);
+    }
+    jb_raw(b, "]");
+  }
+  jb_raw(b, "},");
+}
+
 static void build_status_json(jbuf_t *b, int role, int display) {
   int payload = role == OPERATOR && g_web_traffic;
   extern dashboard_state_t g_dash;
   char ts[40];
-  time_t now = time(NULL);
   block_info_t blocks[64];
   int nblocks = blocklist_list_ex(blocks, 64);     /* takes its own lock; do it before ours */
   char allow[256][16];
   int nallow = allowlist_list(allow, 256);
 
   dashboard_lock();
+  time_t now = time(NULL);
   iso_time(now, ts, sizeof(ts));
   jb_raw(b, "{\"version\":\"" VERSION "\",\"name\":"); jb_qstr(b, g_web_name);
   if(!display) jb_printf(b, ",\"access\":\"%s\"", role == OPERATOR ? "operator" : "viewer");
@@ -230,6 +256,7 @@ static void build_status_json(jbuf_t *b, int role, int display) {
   jb_printf(b, "\"stats\":{\"total_connections\":%lu,\"dropped\":%lu,\"blocked\":%lu,\"gate_pass\":%lu,\"gate_fail\":%lu,\"bytes_in\":%lu,\"bytes_out\":%lu},",
             g_dash.total_connections, g_dash.blocked, g_dash.blocked, g_dash.gate_pass, g_dash.gate_fail, g_dash.bytes_in, g_dash.bytes_out);
 
+  activity_json(b, display, now);
   const dash_analytics *a = &g_dash.analytics;
   jb_printf(b, "\"analytics\":{\"calls\":%u,\"unique\":%u,\"returning\":%u,\"average_s\":%u,\"longest_s\":%u,\"hours\":[",
             a->calls, a->unique, a->returning, a->average, a->longest);
@@ -759,6 +786,12 @@ static void handle_request(int fd) {
       if(stale) { send_text(fd, 409, "Call has changed"); close(fd); return; }
       if(writePipe(c->mp[1][1], MSG_CALL_HANGUP) != 1) { send_text(fd, 503, "Line unavailable"); close(fd); return; }
       dashboard_note("web: hang up requested on line %d", line);
+      send_text(fd, 200, "{\"ok\":true}"); close(fd); return;
+    }
+    if(!strcmp(path, "/api/maintenance/on") || !strcmp(path, "/api/maintenance/off")) {
+      int paused = !strcmp(path, "/api/maintenance/on");
+      maintenance_set(paused);
+      dashboard_note("web: maintenance %s", paused ? "enabled" : "disabled");
       send_text(fd, 200, "{\"ok\":true}"); close(fd); return;
     }
     if(strcmp(path, "/api/unblock") == 0) {

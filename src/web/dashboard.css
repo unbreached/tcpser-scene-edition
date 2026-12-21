@@ -65,7 +65,7 @@ dd small { font-size: .53em; letter-spacing: 0; padding-left: .35em; }
 #online small { color: var(--dim); font-weight: 400; }
 #bytes-in, .in { color: var(--cyan); }
 #bytes-out, .out { color: var(--pink); }
-#drops, .warn { color: var(--yellow); }
+#busy, .warn { color: var(--yellow); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); min-height: 0; }
 .panel {
   background: linear-gradient(115deg,#0f1b30aa,transparent 55%), var(--panel);
@@ -134,7 +134,7 @@ progress::-webkit-progress-value { background: var(--yellow); }
 progress::-moz-progress-bar { background: var(--yellow); }
 select { background: var(--panel); padding-right: .2em; }
 #fullscreen { gap: .65em; color: var(--cyan); border: 1px solid var(--rule); }
-#fullscreen svg { width: 1.1em; height: 1.1em; }
+#settings svg, #fullscreen svg { width: 1.1em; height: 1.1em; }
 .login-panel { width: min(94vw,32em); padding: 2em; margin: 16vh auto; border: 1px solid var(--rule); background: var(--panel); }
 .login-panel h1 { font-size: 1.5em; color: var(--cyan); margin-bottom: 1em; }
 .login-panel form { display: grid; gap: .6em; }
@@ -182,7 +182,8 @@ select { background: var(--panel); padding-right: .2em; }
   #totals { grid-template-columns: 1fr 1fr; padding: .8em 0; row-gap: 1em; }
   #totals > div { padding-left: 1.3em; }
   #totals > div:nth-child(odd) { border: none; }
-  #totals > div:last-child { display: none; }
+  #totals > div:last-child { grid-column: 1 / -1; display: flex; align-items: baseline; gap: .75em; }
+  #busy { font-size: 1.15em; margin: 0; }
   .panel { padding: 1em; }
   .primary { font-size: 1em; }
   .secondary, .session { font-size: .8em; }
@@ -190,9 +191,15 @@ select { background: var(--panel); padding-right: .2em; }
   .signal { margin-left: .1em; }
   .legend { font-size: .82em; }
   .rotation progress { width: 2.8em; }
+  footer nav button { padding: .5em .32em; }
+  footer .actions > * { padding-inline: .5em; }
+  footer { font-size: .82em; }
 }
 @media (max-width: 370px) {
   .floppy, .clock span, progress { display: none; }
+  footer nav button { padding-inline: .16em; }
+  footer .actions > * { padding-inline: .35em; }
+  footer { font-size: .8em; }
   .legend { font-size: .76em; }
   #legend, .legend { flex-wrap: wrap; row-gap: .3em; }
   .secondary, .session { font-size: .73em; }
@@ -215,3 +222,18 @@ select { background: var(--panel); padding-right: .2em; }
 @media (prefers-reduced-motion: no-preference) {
   .presenting footer { transition: opacity .25s ease; }
 }
+
+#settings, #range { color: var(--cyan); }
+#settings { gap: .5em; }
+@media (max-width: 1280px) { #settings span { display: none; } }
+#range { font-size: .84em; font-weight: normal; min-height: 1.4em; }
+#preferences { background: var(--panel); color: var(--ink); width: min(94vw, 29em); border: 1px solid var(--cyan); padding: 1.6em; }
+#preferences::backdrop { background: #020612d9; }
+#preferences h2 { color: var(--cyan); }
+#preferences label, #preferences form > div { display: flex; justify-content: space-between; align-items: center; gap: .75em; margin-top: 1.25em; }
+#preferences p { color: var(--dim); font-size: .92em; text-transform: none; margin: .45em 0; line-height: 1.5; }
+#preferences input { accent-color: var(--green); width: 1.4em; height: 1.4em; }
+#preferences select, #preferences button { padding: .55em .75em; border: 1px solid var(--rule); font-size: .92em; }
+#preferences button:last-child { background: var(--cyan); color: var(--bg); font-weight: bold; }
+#attract { position: fixed; inset: 0; z-index: 3; background: #9696ff; display: grid; place-items: center; cursor: none; }
+#attract canvas { width: min(90vw,138vh); width: min(90vw,138dvh); height: auto; image-rendering: pixelated; }

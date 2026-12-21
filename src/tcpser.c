@@ -94,19 +94,15 @@ static void dump_stats(int modem_count) {
  * never waits; at most BUSY_HOLD_MAX callers are held at a time, the rest are
  * closed at once (a flood of connections must not pile up threads). */
 #define BUSY_HOLD_MAX 8
-typedef struct { int fd; char file[255]; } busy_ctx;
+static const char maintenance_notice[] = "\r\nBBS UNDER MAINTENANCE\r\nPLEASE CALL BACK LATER.\r\n";
+typedef struct { int fd; char file[255]; const char *notice; } busy_ctx;
 static pthread_mutex_t busy_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int busy_held = 0;
 
-static void busy_send(int fd, const char *file) {
-  // No tracing on this data output
-  if(strlen(file) < 1) ip_write(fd, (unsigned char *)MDM_BUSY, strlen(MDM_BUSY));
-  else writeFile((char *)file, fd);
-}
-
 static void *busy_thread(void *arg) {
   busy_ctx *b = (busy_ctx *)arg;
-  busy_send(b->fd, b->file);
+  if(!b->file[0] || writeFile(b->file, b->fd) != 0)
+    ip_write(b->fd, (unsigned char *)b->notice, strlen(b->notice));
   long long end = mono_ms() + (long long)busy_hold_seconds * 1000;
   for(;;) {
     long long left = end - mono_ms();
@@ -128,7 +124,7 @@ static void *busy_thread(void *arg) {
   return NULL;
 }
 
-static void busy_caller(int fd, const char *file) {
+static void busy_caller(int fd, const char *file, const char *notice) {
   busy_ctx *b = NULL;
   int hold = 0;
   /* A zero hold still sends the file asynchronously. */
@@ -139,11 +135,12 @@ static void busy_caller(int fd, const char *file) {
   if(!b) {
     if(hold) { pthread_mutex_lock(&busy_mutex); busy_held--; pthread_mutex_unlock(&busy_mutex); }
     /* At capacity don't let a slow reader stall unrelated ports. */
-    (void)send(fd, MDM_BUSY, sizeof(MDM_BUSY) - 1, MSG_DONTWAIT);
+    (void)send(fd, notice, strlen(notice), MSG_DONTWAIT);
     close(fd);
     return;
   }
   b->fd = fd;
+  b->notice = notice;
   snprintf(b->file, sizeof(b->file), "%s", file);
   spawn_thread((void *)busy_thread, (void *)b, "BUSY");
 }
@@ -308,6 +305,11 @@ int main(int argc, char *argv[]) {
       if (FD_ISSET(ports[port_idx].socket, &readfs)) {  // IP traffic on this port
         if(!accept_pending) {
           LOG(LOG_DEBUG, "Incoming connection on %s", ports[port_idx].name);
+          if(maintenance_enabled()) {
+            cSocket = ip_accept(ports[port_idx].socket);
+            if(cSocket > -1) busy_caller(cSocket, maintenance_file, maintenance_notice);
+            break;
+          }
           // first try for a modem assigned to this port that is listening.
           for(int m = 0; m < ports[port_idx].modem_count; m++) {
             i = ports[port_idx].modem_list[m];
@@ -342,7 +344,10 @@ int main(int argc, char *argv[]) {
             LOG(LOG_DEBUG, "No available modems for %s, send busy and close", ports[port_idx].name);
             // no connections.., accept and print error
             cSocket = ip_accept(ports[port_idx].socket);
-            if(cSocket > -1) busy_caller(cSocket, all_busy);
+            if(cSocket > -1) {
+              dashboard_stat_busy();
+              busy_caller(cSocket, all_busy, MDM_BUSY);
+            }
           }
         }
         break;  /* Only handle one port per loop iteration */

@@ -2,6 +2,7 @@
  *   GET  /api/status            full snapshot
  *   GET  /api/events            SSE "status" events (same JSON)
  *   POST /api/line/<n>/hangup   hang up the caller on line n   (X-Requested-With: tcpser)
+ *   POST /api/maintenance/on|off  pause or resume incoming calls
  *   POST /api/unblock           clear timed blocks
  *   POST /api/allow/<ip>        add an address to the allowlist (never blocked or rate limited)
  *   POST /api/unallow/<ip>      remove it again
@@ -261,7 +262,12 @@
     readOnly = d.access === "viewer" || !!d.demo;
     $("sysname").textContent = d.demo ? "DEMO" : readOnly ? "READ ONLY" : "TCPSER";
     $("allow-form").hidden = readOnly;
-    $("bbs-name").textContent = d.name || "TCPSER CONSOLE"; document.title = (d.name || "tcpser") + " console";
+    $("maintenance").hidden = readOnly || !!window.__TCPSER_SNAPSHOT__;
+    $("maintenance").textContent = d.maintenance ? "RESUME CALLS" : "PAUSE CALLS";
+    $("incoming").textContent = d.maintenance ? "MAINTENANCE ON" : "INCOMING CALLS";
+    $("incoming").classList.toggle("warn", !!d.maintenance);
+    $("bbs-name").textContent = (d.maintenance ? "MAINTENANCE · " : "") + (d.name || "TCPSER CONSOLE");
+    document.title = (d.name || "tcpser") + " console";
     $("version").textContent = d.version; $("uptime").textContent = fmtUp(d.uptime_s);
     $("c-conn").textContent = d.stats.total_connections; $("c-pass").textContent = d.stats.gate_pass; $("c-fail").textContent = d.stats.gate_fail;
     $("c-drop").textContent = d.stats.dropped; $("c-in").textContent = fmtBytes(d.stats.bytes_in); $("c-out").textContent = fmtBytes(d.stats.bytes_out);
@@ -374,6 +380,15 @@
     msg(data.demo ? "DEMO  ·  SAMPLE CALLS ONLY  ·  5 PETSCII MONITOR  ·  6 DASHBOARD" : "STATIC SNAPSHOT. ACTIONS ARE INERT. USE 1-5 TO SWITCH SCREENS.");
   }
   else refresh();
+  $("maintenance").onclick = () => {
+    if (readOnly || !lastData) return;
+    if (lastData.maintenance)
+      ask("RESUME INCOMING CALLS ON ALL PORTS?", () => act("/api/maintenance/off", "INCOMING CALLS RESUMED"));
+    else
+      ask("SEND NEW CALLERS THE MAINTENANCE SCREEN? CURRENT CALLS STAY ONLINE.",
+        () => act("/api/maintenance/on", "MAINTENANCE ON"));
+  };
+
   async function act(path, okText, headers) {
     if (window.__TCPSER_SNAPSHOT__) { msg("SNAPSHOT: ACTION NOT SENT", "err"); return; }
     try {

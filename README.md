@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: GPL-2.0" src="https://img.shields.io/badge/license-GPL--2.0-blue"></a>
-  <img alt="Version 1.6.0" src="https://img.shields.io/badge/version-1.6.0-ff2bd6">
+  <img alt="Version 1.6.1" src="https://img.shields.io/badge/version-1.6.1-ff2bd6">
   <img alt="Language: C" src="https://img.shields.io/badge/language-C-29f6ff">
   <img alt="Platforms" src="https://img.shields.io/badge/runs%20on-Linux%20%7C%20Raspberry%20Pi%20%7C%20macOS%20%7C%20BSD-26ff8f">
   <img alt="Hardware" src="https://img.shields.io/badge/C64-SwiftLink%20%7C%20Turbo232%20%7C%20GLINK232%20%7C%20userport-ffb020">
@@ -88,7 +88,7 @@ sequenceDiagram
 
 ## Quick start
 
-**New in [1.6.0](docs/RELEASE-1.6.0.md)** · Explore the console with
+**Try [1.6.1](docs/RELEASE-1.6.1.md)** · Explore the console with
 `./tcpser demo` and open [127.0.0.1:8080](http://127.0.0.1:8080/).
 Press **6** for the [rotating dashboard](http://127.0.0.1:8080/dashboard),
 **5** for the PETSCII monitor and timeline, or **F3** for caller statistics. The demo uses sample calls and opens only a local
@@ -236,6 +236,7 @@ the line controls so you can choose whom to disconnect. Name it with `TCPSER_DAS
 | `/metrics` | Prometheus text (`tcpser_*`, `tcpser_line_connected`, `tcpser_line_state` and `tcpser_line_attached`) |
 | `POST /api/login`, `POST /api/logout` | create or revoke a browser session |
 | `POST /api/line/N/hangup`, `POST /api/unblock` | hang up a line or clear all timed blocks |
+| `POST /api/maintenance/on`, `POST /api/maintenance/off` | pause or resume incoming calls on all ports, operator only |
 | `POST /api/allow/IP`, `POST /api/unallow/IP` | add or remove a trusted IPv4 address |
 
 Each line reports `state` (`idle`, `gating`, `ringing`, `dialing` or
@@ -271,7 +272,17 @@ press **6**. The top half tracks modem lines, connected time, traffic and
 totals. With one modem, **Current call** shows the start time, duration and
 bytes transferred. After hangup, the last call summary stays visible until
 the next answer. The lower panels rotate through calls, caller patterns,
-security and line events. Multiple modems appear in groups of up to four.
+security, line events and daily records. Multiple modems appear in groups of up to four.
+
+- **Daily** compares answered calls with busy attempts for the last 7, 30 or
+  90 days. See today's line use, the longest call, the busiest date and
+  the peak over 24 hours. Use `--stats FILE` to keep records across restarts.
+- **Display** opens the idle screen and sound settings. Choose **Preview
+  idle screen** for a tour of the station name, records and pixel artwork.
+  The display returns to live data when a call arrives. Sound is opt-in.
+- In the console, **F6 Security → Pause calls** sends new callers a
+  maintenance screen while current calls continue. See the [setup and
+  counting rules](docs/RELEASE-1.6.1.md).
 
 - **F** toggles full screen. If the browser declines, the display fills
   the window. Move the pointer or press a key to bring the controls back.
@@ -284,7 +295,7 @@ security and line events. Multiple modems appear in groups of up to four.
   Anyone with keyboard access can still navigate to the console and use
   the signed-in account's permissions.
 
-![Dashboard with active lines, live traffic and calls](docs/img/web-wall.png)
+![A single live call alongside daily call volume and BBS records](docs/img/web-daily.png)
 
 ### Monitor and caller statistics
 
@@ -541,6 +552,8 @@ The tables below are generated from the binary (`make docs`).
 | `-C`, `--connect-remote FILE` | `connect-remote` | Sent to the caller on connect. |
 | `-N`, `--no-answer FILE` | `no-answer` | Sent to the caller when nobody answers. |
 | `-B`, `--busy FILE` | `busy` | Sent to the caller when every line is busy. |
+| `--maintenance` | `maintenance` | Send a maintenance screen to new callers on all ports. An operator can resume calls from the console. |
+| `--maintenance-file FILE` | `maintenance-file` | Optional raw text or PETSCII screen for maintenance mode. Uses `--busy-hold`. Setting a file alone leaves calls enabled. |
 | `--busy-hold SECONDS` | `busy-hold` | How long a caller who got the busy screen stays connected before tcpser hangs up (default 8 s, 0 = at once, max 60). Terminal programs print their own "disconnected" line when the call drops, which scrolls a full-screen picture; the hold gives the caller time to see it first. |
 | `-T`, `--timeout-screen FILE` | `timeout-screen` | Sent to the caller on inactivity timeout. |
 
@@ -552,7 +565,7 @@ The tables below are generated from the binary (`make docs`).
 | `-L`, `--log-file FILE` | `log-file` | Log file (SIGHUP reopens it for logrotate). |
 | `-t`, `--trace FLAGS` | `trace` | Hex traces: `m`/`M` modem in/out, `s`/`S` serial in/out, `i`/`I` IP in/out (lower = in, upper = out). |
 | `-O`, `--connlog FILE` | `connlog` | Connection CSV log (created mode 0600). |
-| `-Y`, `--stats FILE` | `stats` | Persist counters across restarts (saved every 60 s and on exit). |
+| `-Y`, `--stats FILE` | `stats` | Persist counters, records, recent call history and 90 days of activity (saved every 60 s and on exit). |
 
 **Recovery / limits**
 

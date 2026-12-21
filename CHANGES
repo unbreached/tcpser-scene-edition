@@ -499,3 +499,15 @@
             panels and full-screen controls. Excludes IPs and message content.
   TEST      32 integration tests plus browser and install checks.
             See docs/RELEASE-1.6.0.md for upgrade and privacy details.
+
+1.6.1
+  DISPLAY   Daily compares answered calls with busy attempts for 7, 30 or
+            90 days. View line use, call records and the last caller summary.
+            Display settings add a C64-style idle screen and optional tones.
+  STATS     -Y keeps daily totals, the rolling record and last session
+            across restarts. Existing stats files remain readable.
+  MODEM     F6 Security pauses or resumes incoming calls on all ports.
+            --maintenance starts paused. --maintenance-file sets a custom
+            caller screen. Existing calls stay connected.
+  TEST      33 integration tests plus calendar, browser and install checks.
+            See docs/RELEASE-1.6.1.md for setup and counting rules.

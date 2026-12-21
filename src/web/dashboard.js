@@ -32,8 +32,7 @@
   let playing = !prefersStill, elapsed = 0, lastTick = performance.now();
 
   // Original 5x7 pixel lettering for the station name. Each byte is one column.
-  function masthead(name) {
-    const glyphs = {
+  const glyphs = {
       A:"7e0909097e", B:"7f49494936", C:"3e41414122", D:"7f4141221c", E:"7f49494941",
       F:"7f09090901", G:"3e4141497a", H:"7f0808087f", I:"41417f4141", J:"2040413f01",
       K:"7f08142241", L:"7f40404040", M:"7f020c027f", N:"7f0408107f", O:"3e4141413e",
@@ -42,8 +41,11 @@
       Z:"6151494543", 0:"3e5149453e", 1:"00427f4000", 2:"6249515146", 3:"2241494936",
       4:"1814127f10", 5:"2745454539", 6:"3e49494932", 7:"0109710503", 8:"3649494936",
       9:"264949493e", " ":"0000000000", "-":"0808080808", ".":"0000606000", "/":"6010080403",
-      "'":"0000030000", "!":"00005f0000", "_":"4040404040"
+      "'":"0000030000", "!":"00005f0000", "_":"4040404040", ":":"0036360000",
+      "%":"2313086462", "*":"14083e0814", "?":"0201510906", "+":"08083e0808"
     };
+  const ambience = window.createAmbience({$, remember, seconds, glyphs, demo, prefersStill});
+  function masthead(name) {
     const h = $("name");
     h.title = name;
     document.title = name + " · Dashboard";
@@ -104,10 +106,16 @@
     return flags;
   }
 
-  function singleLine(l, history) {
+  function ago(s) {
+    if (s < 60) return s + "s ago";
+    if (s < 3600) return Math.floor(s/60) + "m ago";
+    if (s < 86400) return Math.floor(s/3600) + "h ago";
+    return Math.floor(s/86400) + "d ago";
+  }
+  function singleLine(l, d) {
     const active = l.state === "connected", idle = l.state === "idle";
-    const ready = idle && l.link === "attached";
-    const [label, colour] = idle ? (ready ? ["Ready","in"] : ["Offline","bad"]) : states[l.state];
+    const ready = idle && l.link === "attached" && !d.maintenance;
+    const [label, colour] = idle ? (d.maintenance ? ["Paused","warn"] : ready ? ["Ready","in"] : ["Offline","bad"]) : states[l.state];
     $("online").replaceChildren(span(label, colour));
     $("line-heading").textContent = active ? "Current call" : "Modem";
     $("line-label").textContent = l.receive_only ? "Receive only" : "Dial enabled";
@@ -122,11 +130,12 @@
       summary.append(span("↓ In " + size(l.bytes_in), "in"), span("↑ Out " + size(l.bytes_out), "out"),
         span(l.direction === "outbound" ? "Outbound" : "Inbound", "dim"));
     } else {
-      const message = ready ? "Waiting for a caller" : idle ?
+      const message = d.maintenance && idle ? "Maintenance mode" : ready ? "Waiting for a caller" : idle ?
         (l.link === "waiting" ? "Waiting for emulator" : "Reconnecting modem") : l.reason;
       hero.append(el("strong", message, colour));
-      const last = history.find(h => h.result === "CONNECTED");
-      if (last) summary.append(span("Last call", "dim"), span(time(new Date(last.time))), span(seconds(last.duration)));
+      const last = d.activity.last;
+      if (last) summary.append(span("Last " + ago(last.ago_s), "dim"), span(seconds(last.duration_s)),
+        span(size(last.bytes_in + last.bytes_out), "out"));
       else summary.append(span("No completed calls yet", "dim"));
     }
     const meta = el("div", "", "secondary");
@@ -145,7 +154,7 @@
     $("online-label").textContent = count === 1 ? "BBS status" : "Lines online";
     $("lines").classList.toggle("compact", count > 2);
     if (count === 1) {
-      $("lines").replaceChildren(singleLine(d.lines[0], d.history));
+      $("lines").replaceChildren(singleLine(d.lines[0], d));
       return;
     }
     $("line-heading").textContent = "Modem lines";
@@ -174,6 +183,29 @@
     return row;
   }
 
+  // Paired bars use a shared scale so a busy attempt has the same height as an answer.
+  function daily(days) {
+    const plot = $("graph"), step = 600 / days.length;
+    const top = Math.max(1, ...days.map(d => Math.max(d.answered,d.busy)));
+    plot.setAttribute("aria-label", "Daily answered calls and busy attempts, peak " + top);
+    const nodes = [0,30,60,90,120].map(y => svg("line", {x1:0,x2:600,y1:y,y2:y}));
+    days.forEach((day,i) => {
+      const group = svg("g", {transform:"translate(" + (i*step) + " 0)"});
+      const title = svg("title", {});
+      title.textContent = dateLabel(day.date) + " · " + day.answered + " answered · " + day.busy + " busy · " + utilization(day);
+      group.append(title, svg("rect", {width:step, height:120, fill:"transparent"}));
+      [day.answered, day.busy].forEach((v,j) => {
+        const height = v ? Math.max(2, 116*v/top) : 0;
+        group.append(svg("rect", {x:step*(.1+.4*j), y:120-height, width:step*.38,
+          height, fill:j ? "var(--yellow)" : "var(--cyan)"}));
+      });
+      nodes.push(group);
+    });
+    plot.replaceChildren(...nodes);
+  }
+  const dateLabel = date => String(date).slice(6,8) + "/" + String(date).slice(4,6);
+  const utilization = d => d.capacity_s ? (100*d.occupied_s/d.capacity_s).toFixed(1) + "%" : "—";
+
   function details(d) {
     const s = d.series, a = d.analytics, stats = d.stats;
     const currentHour = new Date(d.now).getHours();
@@ -181,7 +213,9 @@
     const ticks = [0,6,12,18,23];
     const rows = [];
     function titles(left, range, right, note, legend, axis) {
-      $("chart-title").replaceChildren(left, span(range));
+      $("chart-label").textContent = left;
+      $("chart-note").textContent = range;
+      $("range").hidden = page !== 4;
       $("records-title").replaceChildren(right, span(note));
       $("legend").replaceChildren(...legend);
       $("axis").replaceChildren(...axis.map(label => span(label)));
@@ -210,7 +244,7 @@
       graph("graph", s.hour_fail, null, "Gate failures and dropped connections by hour", "red");
       rows.push(record("Gate passed", number(stats.gate_pass), null, "ok"), record("Gate failed", number(stats.gate_fail), null, "warn"),
         record("Blocklist", d.blocked_count),record("Allowlist", d.allowed_count));
-    } else {
+    } else if (page === 3) {
       titles("Transfers","Last 60 min","Line events","Newest first",
         [span("↓ In " + size(sum(s.min_in)),"in"),span("↑ Out " + size(sum(s.min_out)),"out")], ["−60m","−45m","−30m","−15m","Now"]);
       graph("graph", s.min_in, s.min_out, "Bytes per minute, in above and out below");
@@ -218,6 +252,19 @@
       events.sort((x,y) => Date.parse(y.time) - Date.parse(x.time));
       for (const e of events.slice(0,4))
         rows.push(record(time(new Date(e.time)), d.lines.length === 1 ? e.state : "Ln " + pad(e.id), e.reason, states[e.state][1], "event"));
+    } else {
+      const activity = d.activity, days = activity.days.slice(-Number($("range").value));
+      const today = days[days.length-1];
+      const peak = activity.peak_day ? dateLabel(activity.peak_date) + "/" + String(activity.peak_date).slice(0,4) : "";
+      const total = key => number(sum(days.map(day => day[key])));
+      titles("Daily calls", "", "BBS records", "Inbound",
+        [span(total("answered") + " answered", "in"), span(total("busy") + " busy", "warn")],
+        [0,.25,.5,.75,1].map(x => dateLabel(days[Math.round(x*(days.length-1))].date)));
+      daily(days);
+      rows.push(record("Line use today", utilization(today), null, "in"),
+        record("Longest call", activity.last ? seconds(activity.longest_s) : "—"),
+        record("Busiest day", peak ? activity.peak_day + " · " + peak : "—"),
+        record("Peak in 24h", activity.peak_24h ? number(activity.peak_24h) : "—"));
     }
     $("records").replaceChildren(...(rows.length ? rows : [span("Waiting for calls","empty")]));
   }
@@ -247,11 +294,13 @@
     snapshot = d;
     received = Date.now();
     connected = true;
-    status(demo ? "Demo" : "Live", demo ? "demo" : "live");
+    if (d.maintenance) status("Maintenance", "lost");
+    else status(demo ? "Demo" : "Live", demo ? "demo" : "live");
+    ambience.update(d);
     const ports = new Set(d.lines.flatMap(l => l.ports));
     $("ports").textContent = "TCP " + ([...ports].join(" · ") || d.listen_port);
     $("calls").textContent = number(sum(d.series.hour_calls));
-    $("drops").textContent = number(d.stats.dropped);
+    $("busy").textContent = number(d.activity.busy);
     for (const dir of ["in","out"]) {
       const [n, unit] = bytes(d.stats["bytes_" + dir]);
       $("bytes-" + dir).replaceChildren(n,el("small",unit));
@@ -293,6 +342,14 @@
     remember("rotation", playing ? "on" : "off");
     rotation();
   }
+  const selected = remember("days");
+  if (["7","30","90"].includes(selected)) $("range").value = selected;
+  $("range").onchange = () => {
+    remember("days", $("range").value);
+    elapsed = 0;
+    if (snapshot) details(snapshot);
+    $("range").blur();
+  };
   const interval = remember("interval");
   if (Array.from($("interval").options).some(o => o.value === interval)) $("interval").value = interval;
   if (remember("rotation") === "off") playing = false;
@@ -357,7 +414,7 @@
     document.addEventListener(event, showControls);
   presentation(false);
   document.addEventListener("keydown", e => {
-    if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || $("dashboard").hidden ||
+    if (e.defaultPrevented || $("preferences").open || e.repeat || e.altKey || e.ctrlKey || e.metaKey || $("dashboard").hidden ||
         e.target.matches("input, select, textarea")) return;
     if (e.key === "ArrowRight") rotate(page + 1);
     else if (e.key === "ArrowLeft") rotate(page - 1);
@@ -382,6 +439,7 @@
     try {
       const response = await fetch("/api/dashboard", {cache:"no-store", signal:controller.signal});
       if (response.status === 401) {
+        ambience.reset();
         snapshot = null;
         connected = false;
         if (presenting) fullscreen();
@@ -394,6 +452,7 @@
       render(await response.json());
     } catch (e) {
       connected = false;
+      ambience.reset();
       $("dashboard").classList.add("stale");
       status("Reconnecting", "lost");
       clock();
@@ -407,10 +466,12 @@
     lastTick = performance.now();
     syncWakeLock();
     if (!document.hidden) refresh();
+    else ambience.reset();
   });
   setInterval(() => {
     const now = performance.now();
-    if (playing && connected && !document.hidden) {
+    ambience.tick();
+    if (playing && connected && !document.hidden && !$("preferences").open && !$("range").matches(":focus")) {
       elapsed += (now - lastTick) / 1000;
       if (elapsed >= $("progress").max) { rotate(page + 1); nextLines(); }
     }

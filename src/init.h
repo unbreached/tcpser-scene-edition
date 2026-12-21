@@ -18,6 +18,9 @@ typedef struct {
 
 /* seconds a caller stays connected after the all-lines-busy screen (--busy-hold) */
 extern int busy_hold_seconds;
+extern char maintenance_file[255];
+int maintenance_enabled(void);
+void maintenance_set(int enabled);
 
 void print_help(char *name);
 /* The startup summary; also what `tcpser check` prints. */

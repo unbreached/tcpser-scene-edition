@@ -86,6 +86,15 @@ async function test(page, url, modem) {
   await page.locator("#timeline").getByText("OPERATOR HANGUP", {exact:true}).waitFor();
   assert.equal(await page.locator("#screen").isVisible(), false);
   await page.keyboard.press("4");
+  await page.click("#maintenance");
+  await page.click("#cancel");
+  await page.getByText("PAUSE CALLS", {exact:true}).waitFor();
+  await page.click("#maintenance");
+  await page.click("#accept");
+  await page.getByText("MAINTENANCE ON", {exact:true}).first().waitFor();
+  await page.click("#maintenance");
+  await page.click("#accept");
+  await page.getByText("PAUSE CALLS", {exact:true}).waitFor();
   await page.fill("#allow-ip", "192.0.2.7");
   await page.click("#allow-form button");
   await page.click("#accept");
@@ -103,6 +112,7 @@ async function test(page, url, modem) {
   await page.getByText("Screen preview is available to operators only.").waitFor();
   await page.keyboard.press("4");
   assert.equal(await page.locator("#allow-form").isVisible(), false);
+  assert.equal(await page.locator("#maintenance").isVisible(), false);
   assert.equal(await page.locator("#allowlist button").count(), 0);
   assert.equal(await page.locator('[data-f="F9"]').isDisabled(), true);
   assert.deepEqual(errors, []);
@@ -151,11 +161,28 @@ async function main() {
       assert.equal(await sample.locator("#lines .line").count(), 1);
       await sample.keyboard.press("4");
       assert.equal(await sample.locator("#allow-form").isVisible(), false);
+      assert.equal(await sample.locator("#maintenance").isVisible(), false);
+      await sample.addInitScript(() => {
+        window.tones = 0;
+        const create = AudioContext.prototype.createOscillator;
+        AudioContext.prototype.createOscillator = function () { window.tones++; return create.call(this); };
+      });
       await sample.clock.install();
       await sample.clock.pauseAt(new Date(Date.now() + 5000));
       await sample.locator(".dashboard-link").click();
       await sample.locator("#lines .line").first().waitFor();
       const panel = () => sample.locator("nav [aria-pressed=true]").textContent();
+      assert.equal(await panel(), "Calls");
+      await sample.click("#settings");
+      assert.equal(await sample.isChecked("#sound"), false);
+      assert.equal(await sample.evaluate(() => window.tones), 0);
+      await sample.check("#sound");
+      await sample.waitForFunction(() => window.tones > 0, null, {polling:50, timeout:3000});
+      let tones = await sample.evaluate(() => window.tones);
+      await sample.click("#preview");
+      assert(await sample.isVisible("#attract"));
+      await sample.keyboard.press("ArrowRight");
+      assert.equal(await sample.isVisible("#attract"), false);
       assert.equal(await panel(), "Calls");
       await sample.selectOption("#interval", "10");
       await sample.clock.fastForward(11000);
@@ -167,18 +194,36 @@ async function main() {
       assert.equal(await panel(), "Callers");
       assert.notEqual(await sample.locator("time[data-duration]").first().textContent(), duration);
       // One modem hangs up before the next gate, ring and answer.
-      for (const [advance, state] of [[22000,"Ready"], [11000,"Gate"], [3000,"Ringing"], [4000,"Online"]]) {
+      for (const [advance, state] of [[22000,"Ready"], [8000,"Gate"], [3000,"Ringing"], [4000,"Online"]]) {
         await sample.clock.fastForward(advance);
         assert.equal(await sample.locator("#online").textContent(), state);
         assert.equal(await sample.locator("#lines .line").count(), 1);
         assert.equal(await sample.locator("time[data-duration]").count(), state === "Online" ? 1 : 0);
-        if (state === "Ready") assert.match(await sample.locator("#lines").innerText(), /WAITING FOR A CALLER/i);
+        assert.equal(await sample.isVisible("#attract"), false);
+        const count = await sample.evaluate(() => window.tones);
+        if (state === "Gate") assert.equal(count, tones);
+        else assert(count > tones, "No audio on " + state);
+        tones = count;
+        if (state === "Ready") {
+          const line = await sample.locator("#lines").innerText();
+          assert.match(line, /WAITING FOR A CALLER/i);
+          assert.match(line, /LAST 2S AGO/i);
+          await sample.clock.fastForward(3000);
+          assert(await sample.isVisible("#attract"));
+        }
       }
       assert.equal(await sample.locator("time[data-duration]").textContent(), "00:00:02");
       await sample.keyboard.press("ArrowRight");
       assert.equal(await panel(), "Security");
       await sample.keyboard.press("ArrowRight");
       assert.equal(await panel(), "Events");
+      await sample.keyboard.press("ArrowRight");
+      assert.equal(await panel(), "Daily");
+      for (const days of [7,30,90]) {
+        await sample.selectOption("#range", String(days));
+        assert.equal(await sample.locator("#graph g").count(), days);
+      }
+      assert.match(await sample.locator("#records").innerText(), /LINE USE TODAY/i);
       for (const [width, height] of [[320,640],[390,844],[800,600],[1366,768],[1920,1080]]) {
         await sample.setViewportSize({width,height});
         for (const tab of await sample.locator("nav button").all()) {

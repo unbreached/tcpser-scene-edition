@@ -1475,6 +1475,64 @@ def t_wall_dashboard():
         srv.stop()
 
 
+@test("single line: busy, maintenance, last caller and daily records survive restart")
+def t_station():
+    port = free_port()
+    env = {"TCPSER_DASH_TOKEN": "owner-test", "TCPSER_DASH_VIEW_TOKEN": "viewer-test"}
+    owner = {"X-Tcpser-Token": "owner-test", "X-Requested-With": "tcpser"}
+    def board():
+        return json.loads(web(port, "/api/dashboard", headers=owner)[2])
+    with tempfile.TemporaryDirectory() as tmp:
+        stats, screen = Path(tmp, "stats"), Path(tmp, "closed.seq")
+        data = b"\x93\x1fBACK AT SIX\r"
+        screen.write_bytes(data)
+        args = ["-H", str(port), "--busy-hold", "0", "-i", "S0=1", "-Y", str(stats)]
+        srv = Server(*args, "--maintenance-file", str(screen), env=env)
+        try:
+            assert not board()["maintenance"]
+            with srv.vice() as v, srv.caller() as caller:
+                assert b"CONNECT" in rd(v, 3, until=b"CONNECT")
+                with srv.caller() as busy:
+                    assert b"BUSY" in rd(busy)
+                path = "/api/maintenance/on"
+                assert web(port, path, "POST", {"X-Tcpser-Token": "owner-test"})[0] == 403
+                assert web(port, path, "POST", dict(owner, **{"X-Tcpser-Token": "viewer-test"}))[0] == 403
+                assert web(port, path, "POST", owner)[0] == 200 and board()["maintenance"]
+                with srv.caller() as paused:
+                    assert rd(paused) == data
+                caller.sendall(b"still here")
+                assert b"still here" in rd(v, until=b"still here")
+                v.sendall(b"yes")
+                assert b"yes" in rd(caller, until=b"yes")
+                time.sleep(1.05)
+                caller.close()
+                assert b"NO CARRIER" in rd(v, 4, until=b"NO CARRIER")
+                a = board()["activity"]
+                assert a["busy"] == a["peak_day"] == a["peak_24h"] == 1
+                assert a["longest_s"] == a["last"]["duration_s"] >= 1
+                assert a["last"]["bytes_in"] == 10 and a["last"]["bytes_out"] == 3
+                assert len(a["days"]) == 90
+                assert sum(d["busy"] for d in a["days"]) == sum(d["answered"] for d in a["days"]) == 1
+                assert sum(d["occupied_s"] for d in a["days"]) >= 1
+                assert all(d["occupied_s"] <= d["capacity_s"] for d in a["days"])
+                assert any(d["date"] == a["peak_date"] and d["answered"] for d in a["days"])
+        finally:
+            assert srv.stop() == 0
+        srv = Server(*args, "--maintenance", env=env)
+        try:
+            with srv.vice() as v, srv.caller() as paused:
+                assert b"MAINTENANCE" in rd(paused)
+                restored = board()["activity"]
+                assert restored["busy"] == 1 and restored["last"]["bytes_out"] == 3
+                assert restored["longest_s"] == a["longest_s"]
+                assert web(port, "/api/maintenance/off", "POST", owner)[0] == 200
+                with srv.caller() as caller:
+                    assert b"CONNECT" in rd(v, 3, until=b"CONNECT")
+                    assert board()["activity"]["peak_24h"] == 2
+        finally:
+            assert srv.stop() == 0
+
+
 @test("1.6 demo: isolated console, no config, service data or actions")
 def t_demo():
     port = free_port()

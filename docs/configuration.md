@@ -53,6 +53,8 @@ log-level   = 4
 #log-file   = /var/log/tcpser/tcpser.log
 #connlog    = /var/log/tcpser/connections.csv
 #stats      = /var/lib/tcpser/stats
+#maintenance-file = /usr/local/share/tcpser/maintenance.seq
+#maintenance = yes  # start with incoming calls paused
 #blocklist  = /var/lib/tcpser/tcpser.blocklist
 
 # web console on localhost (put nginx + TLS in front to expose it)
@@ -236,6 +238,8 @@ speed  = 38400
 | `-C`, `--connect-remote FILE` | `connect-remote` | Sent to the caller on connect. |
 | `-N`, `--no-answer FILE` | `no-answer` | Sent to the caller when nobody answers. |
 | `-B`, `--busy FILE` | `busy` | Sent to the caller when every line is busy. |
+| `--maintenance` | `maintenance` | Send a maintenance screen to new callers on all ports. An operator can resume calls from the console. |
+| `--maintenance-file FILE` | `maintenance-file` | Optional raw text or PETSCII screen for maintenance mode. Uses `--busy-hold`. Setting a file alone leaves calls enabled. |
 | `--busy-hold SECONDS` | `busy-hold` | How long a caller who got the busy screen stays connected before tcpser hangs up (default 8 s, 0 = at once, max 60). Terminal programs print their own "disconnected" line when the call drops, which scrolls a full-screen picture; the hold gives the caller time to see it first. |
 | `-T`, `--timeout-screen FILE` | `timeout-screen` | Sent to the caller on inactivity timeout. |
 
@@ -247,7 +251,7 @@ speed  = 38400
 | `-L`, `--log-file FILE` | `log-file` | Log file (SIGHUP reopens it for logrotate). |
 | `-t`, `--trace FLAGS` | `trace` | Hex traces: `m`/`M` modem in/out, `s`/`S` serial in/out, `i`/`I` IP in/out (lower = in, upper = out). |
 | `-O`, `--connlog FILE` | `connlog` | Connection CSV log (created mode 0600). |
-| `-Y`, `--stats FILE` | `stats` | Persist counters across restarts (saved every 60 s and on exit). |
+| `-Y`, `--stats FILE` | `stats` | Persist counters, records, recent call history and 90 days of activity (saved every 60 s and on exit). |
 
 **Recovery / limits**
 

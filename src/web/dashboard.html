@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark">
 <title>TCPSER Dashboard</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/dashboard.css?v=160d">
+<link rel="stylesheet" href="/dashboard.css?v=161">
 </head>
 <body>
 <section id="locked" class="login-panel" hidden>
@@ -44,7 +44,7 @@
     <div><dt>Calls <small>24h</small></dt><dd id="calls">—</dd></div>
     <div><dt><span class="in">↓</span> Data in</dt><dd id="bytes-in">—</dd></div>
     <div><dt><span class="out">↑</span> Data out</dt><dd id="bytes-out">—</dd></div>
-    <div><dt>Dropped</dt><dd id="drops">—</dd></div>
+    <div><dt>Busy <small>total</small></dt><dd id="busy">—</dd></div>
   </dl>
 
   <div class="pair fixed">
@@ -65,7 +65,11 @@
 
   <div class="pair rotating" id="details" aria-label="Rotating details">
     <section class="panel chart" aria-labelledby="chart-title">
-      <h2 id="chart-title"></h2>
+      <h2 id="chart-title"><b id="chart-label"></b><span id="chart-note"></span>
+        <select id="range" aria-label="Daily history" hidden>
+          <option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option>
+        </select>
+      </h2>
       <div id="legend" class="legend"></div>
       <div class="plot"><svg id="graph" viewBox="0 0 600 120" preserveAspectRatio="none" role="img"></svg></div>
       <div class="axis" id="axis"></div>
@@ -82,6 +86,7 @@
       <button data-index="1" aria-controls="details" aria-pressed="false">Callers</button>
       <button data-index="2" aria-controls="details" aria-pressed="false">Security</button>
       <button data-index="3" aria-controls="details" aria-pressed="false">Events</button>
+      <button data-index="4" aria-controls="details" aria-pressed="false">Daily</button>
     </nav>
     <div class="rotation">
       <button id="rotation" aria-keyshortcuts="Space" aria-label="Pause rotation">Ⅱ Pause</button>
@@ -92,6 +97,11 @@
       </select>
     </div>
     <div class="actions">
+      <button id="settings" aria-label="Display settings" title="Display settings">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true">
+          <path d="M1 5h4m4 0h10M1 15h10m4 0h4"/><circle cx="7" cy="5" r="2.5"/><circle cx="13" cy="15" r="2.5"/>
+        </svg><span>Display</span>
+      </button>
       <a href="/" title="Return to console">Console</a>
       <button id="fullscreen" aria-label="Full screen" aria-keyshortcuts="f" title="Toggle full screen (F)">
         <svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -101,8 +111,28 @@
     </div>
   </footer>
 </main>
-<script src="/login.js?v=160d"></script>
-<script src="/demo.js?v=160d"></script>
-<script src="/dashboard.js?v=160d"></script>
+<dialog id="preferences" aria-labelledby="prefs-title">
+  <form method="dialog">
+    <h2 id="prefs-title">Display settings</h2>
+    <label for="delay">Idle screen
+      <select id="delay">
+        <option value="0">Off</option><option value="3">3 seconds</option>
+        <option value="15">15 seconds</option><option value="30" selected>30 seconds</option>
+        <option value="60">1 minute</option><option value="300">5 minutes</option>
+      </select>
+    </label>
+    <p>Show the station name, records and pixel art while the modem waits. Move the pointer or press a key to return.</p>
+    <label for="sound">Modem sounds <input type="checkbox" id="sound"></label>
+    <p id="audio-note" role="status">Play ring, connect and hangup tones in this tab until you reload.</p>
+    <div><button type="button" id="preview">Preview idle screen</button><button>Done</button></div>
+  </form>
+</dialog>
+<div id="attract" hidden>
+  <canvas width="320" height="200" role="img" aria-label="Retro station idle screen"></canvas>
+</div>
+<script src="/login.js?v=161"></script>
+<script src="/demo.js?v=161"></script>
+<script src="/ambience.js?v=161"></script>
+<script src="/dashboard.js?v=161"></script>
 </body>
 </html>

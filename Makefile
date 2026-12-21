@@ -1,13 +1,13 @@
 .DEFAULT_GOAL := all
 SRC=src
-SRCS = $(SRC)/bridge.c $(SRC)/debug.c $(SRC)/getcmd.c $(SRC)/ip.c $(SRC)/init.c $(SRC)/modem_core.c $(SRC)/nvt.c $(SRC)/serial.c $(SRC)/ip232.c $(SRC)/util.c $(SRC)/phone_book.c $(SRC)/tcpser.c $(SRC)/line.c $(SRC)/dce.c $(SRC)/analyzer.c $(SRC)/dashboard.c $(SRC)/petscii.c $(SRC)/connlog.c $(SRC)/webhook.c $(SRC)/webserver.c $(SRC)/secure_script.c $(SRC)/secure_paths.c $(SRC)/secure_http.c $(SRC)/web_assets.c $(SRC)/tui.c $(SRC)/options.c
-OBJS = $(SRC)/bridge.o $(SRC)/debug.o $(SRC)/getcmd.o $(SRC)/ip.o $(SRC)/init.o $(SRC)/modem_core.o $(SRC)/nvt.o $(SRC)/serial.o $(SRC)/ip232.o $(SRC)/util.o $(SRC)/phone_book.o $(SRC)/tcpser.o $(SRC)/dce.o $(SRC)/line.o $(SRC)/analyzer.o $(SRC)/dashboard.o $(SRC)/petscii.o $(SRC)/connlog.o $(SRC)/webhook.o $(SRC)/webserver.o $(SRC)/secure_script.o $(SRC)/secure_paths.o $(SRC)/secure_http.o $(SRC)/web_assets.o $(SRC)/tui.o $(SRC)/options.o
+SRCS = $(SRC)/bridge.c $(SRC)/debug.c $(SRC)/getcmd.c $(SRC)/ip.c $(SRC)/init.c $(SRC)/modem_core.c $(SRC)/nvt.c $(SRC)/serial.c $(SRC)/ip232.c $(SRC)/util.c $(SRC)/phone_book.c $(SRC)/tcpser.c $(SRC)/line.c $(SRC)/dce.c $(SRC)/analyzer.c $(SRC)/dashboard.c $(SRC)/activity.c $(SRC)/petscii.c $(SRC)/connlog.c $(SRC)/webhook.c $(SRC)/webserver.c $(SRC)/secure_script.c $(SRC)/secure_paths.c $(SRC)/secure_http.c $(SRC)/web_assets.c $(SRC)/tui.c $(SRC)/options.c
+OBJS = $(SRC)/bridge.o $(SRC)/debug.o $(SRC)/getcmd.o $(SRC)/ip.o $(SRC)/init.o $(SRC)/modem_core.o $(SRC)/nvt.o $(SRC)/serial.o $(SRC)/ip232.o $(SRC)/util.o $(SRC)/phone_book.o $(SRC)/tcpser.o $(SRC)/dce.o $(SRC)/line.o $(SRC)/analyzer.o $(SRC)/dashboard.o $(SRC)/activity.o $(SRC)/petscii.o $(SRC)/connlog.o $(SRC)/webhook.o $(SRC)/webserver.o $(SRC)/secure_script.o $(SRC)/secure_paths.o $(SRC)/secure_http.o $(SRC)/web_assets.o $(SRC)/tui.o $(SRC)/options.o
 
 # Web dashboard static files live in src/web/ and are embedded into the binary
 # at build time (POSIX sh + od, no extra tools). Edit the files there, not the
 # generated web_assets.c.
 WEB_FILES = $(SRC)/web/index.html $(SRC)/web/app.js $(SRC)/web/demo.js $(SRC)/web/monitor.js $(SRC)/web/style.css \
-            $(SRC)/web/dashboard.html $(SRC)/web/dashboard.css $(SRC)/web/dashboard.js $(SRC)/web/login.js
+            $(SRC)/web/dashboard.html $(SRC)/web/dashboard.css $(SRC)/web/dashboard.js $(SRC)/web/ambience.js $(SRC)/web/login.js
 $(SRC)/web_assets.c: $(WEB_FILES) tools/embed.sh
 	sh tools/embed.sh $@ $(WEB_FILES)
 # cc is gcc on Linux and clang on macOS/BSD; override with make CC=...
@@ -112,7 +112,12 @@ clean:
 # make check-asan  : same against an AddressSanitizer+UBSan build in build/;
 #                    any sanitizer report fails the run
 SAN_CFLAGS = -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-parameter
-check: tcpser
+build/check-activity: tests/activity.c $(SRC)/activity.c $(SRC)/activity.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -I$(SRC) tests/activity.c $(SRC)/activity.c -o $@ $(LDFLAGS)
+
+check: tcpser build/check-activity
+	./build/check-activity
 	@sh tools/gen-docs.sh ./tcpser --check || { echo "make check: FAILED (docs out of date)"; exit 1; }
 	@python3 tests/run_tests.py ./tcpser || { echo "make check: FAILED"; exit 1; }
 

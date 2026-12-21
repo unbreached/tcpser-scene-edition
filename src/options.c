@@ -81,6 +81,10 @@ const opt_desc OPTS[] = {
   { 'C', "connect-remote", OPT_ARG, "FILE", G_EVENT, "connect screen -> caller", "Sent to the caller on connect.", NULL, 1 },
   { 'N', "no-answer", OPT_ARG, "FILE", G_EVENT, "no-answer screen -> caller", "Sent to the caller when nobody answers.", NULL, 1 },
   { 'B', "busy", OPT_ARG, "FILE", G_EVENT, "all-lines-busy screen -> caller", "Sent to the caller when every line is busy.", NULL, 0 },
+  { LO_MAINTENANCE, "maintenance", OPT_FLAG, NULL, G_EVENT, "start with incoming calls paused",
+    "Send a maintenance screen to new callers on all ports. An operator can resume calls from the console.", NULL, 0 },
+  { LO_MAINTENANCE_FILE, "maintenance-file", OPT_ARG, "FILE", G_EVENT, "custom maintenance screen -> caller",
+    "Optional raw text or PETSCII screen for maintenance mode. Uses `--busy-hold`. Setting a file alone leaves calls enabled.", NULL, 0 },
   { LO_BUSY_HOLD, "busy-hold", OPT_ARG, "SECONDS", G_EVENT, "keep a busy caller connected this long [8]",
     "How long a caller who got the busy screen stays connected before tcpser hangs up (default 8 s, 0 = at once, max 60). Terminal programs print their own \"disconnected\" line when the call drops, which scrolls a full-screen picture; the hold gives the caller time to see it first.", NULL, 0 },
   { 'T', "timeout-screen", OPT_ARG, "FILE", G_EVENT, "inactivity-timeout screen -> caller", "Sent to the caller on inactivity timeout.", NULL, 1 },
@@ -91,7 +95,7 @@ const opt_desc OPTS[] = {
   { 't', "trace", OPT_ARG, "FLAGS", G_LOG, "hex traces: m/M modem, s/S serial, i/I IP",
     "Hex traces: `m`/`M` modem in/out, `s`/`S` serial in/out, `i`/`I` IP in/out (lower = in, upper = out).", NULL, 0 },
   { 'O', "connlog", OPT_ARG, "FILE", G_LOG, "connection log (CSV, mode 0600)", "Connection CSV log (created mode 0600).", NULL, 0 },
-  { 'Y', "stats", OPT_ARG, "FILE", G_LOG, "persist counters across restarts", "Persist counters across restarts (saved every 60 s and on exit).", NULL, 0 },
+  { 'Y', "stats", OPT_ARG, "FILE", G_LOG, "persist counters across restarts", "Persist counters, records, recent call history and 90 days of activity (saved every 60 s and on exit).", NULL, 0 },
 
   { 'w', "watchdog", OPT_ARG, "SECONDS", G_LIMITS, "BBS watchdog [120, 0=off, max 600]",
     "BBS watchdog: toggle DTR if the BBS does not re-arm after a disconnect (default 120 s, 0 = off, max 600).", NULL, 1 },
@@ -304,6 +308,8 @@ void opt_print_config_template(FILE *out) {
     "#log-file   = /var/log/tcpser/tcpser.log\n"
     "#connlog    = /var/log/tcpser/connections.csv\n"
     "#stats      = /var/lib/tcpser/stats\n"
+    "#maintenance-file = /usr/local/share/tcpser/maintenance.seq\n"
+    "#maintenance = yes  # start with incoming calls paused\n"
     "#blocklist  = /var/lib/tcpser/tcpser.blocklist\n"
     "\n"
     "# web console on localhost (put nginx + TLS in front to expose it)\n"

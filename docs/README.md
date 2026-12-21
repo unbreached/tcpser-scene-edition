@@ -12,6 +12,7 @@ One path through the docs, in reading order:
 | [`../samples/README.md`](../samples/README.md) · [`../samples/QUICK_START.md`](../samples/QUICK_START.md) | the shipped systemd units, installer, nginx + TLS, fail2ban, firewall and monitoring scripts |
 | [`../c64/README.md`](../c64/README.md) | the C64-side link analyzer (6551 registers, cable lines, send AT from the C64) |
 | `man tcpser` · `tcpser -h` | the manual page and built-in help, both generated from the same option table |
+| [`RELEASE-1.6.1.md`](RELEASE-1.6.1.md) | Daily call charts, records, idle screen, modem sounds and maintenance mode |
 | [`RELEASE-1.6.0.md`](RELEASE-1.6.0.md) | 1.6.0 demo, receive-only lines, caller statistics, PETSCII preview and connection timeline |
 | [`RELEASE-1.5.0.md`](RELEASE-1.5.0.md) | 1.5.0 upgrade notes, startup checks, console roles and changes to call reporting |
 | [`REVIEW-2026-12-20.md`](REVIEW-2026-12-20.md) | December review, changes to startup checks, console updates, test coverage and priorities |

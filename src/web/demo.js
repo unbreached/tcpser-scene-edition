@@ -34,14 +34,14 @@
   const now=new Date().toISOString(), time=(s)=>new Date(Date.parse(now)-s*1000).toISOString();
   const t=(dir,text)=>({dir,bytes:text.length,raw:btoa(text)});
   const minutes=Array.from({length:60},(_,i)=>(i>56||i<14||i>24&&i<37||i>41&&i<49)? Math.floor(400*(1+Math.sin(i*12.23))):0);
-  const snapshot={now,name:"Frozen Floppy BBS",version:"1.6.0",access:"operator",uptime_s:728515,listen_port:6400,
+  const snapshot={now,name:"Frozen Floppy BBS",version:"1.6.1",access:"operator",uptime_s:728515,listen_port:6400,
     lines:[{
       id:0, device:"/dev/ttyUSB0", speed:38400, link:"attached", ports:[6400], caller_port:6400,
       state:"connected", direction:"inbound", peer:"192.0.2.64", reason:"answered", since:time(498),
       session_s:498, bytes_in:8140, bytes_out:241732, dcd:true, dtr:true,
       gate:{mode:"backspace", timeout:20, fails:3}
     }],
-    stats:{total_connections:341,dropped:5,gate_pass:322,gate_fail:14,bytes_in:2282153,bytes_out:26553965},
+    stats:{total_connections:2274,dropped:25,gate_pass:2235,gate_fail:39,bytes_in:2282153,bytes_out:26553965},
     gate:{mode:"backspace",timeout:20,fails:3},
     blocklist:[{ip:"192.0.2.71",kind:"timed",expires:time(-332)},{ip:"198.51.100.70",kind:"permanent"}],
     allowlist:["198.51.100.16","203.0.113.24"],
@@ -55,10 +55,21 @@
       [7899,"192.0.2.71","BLOCKED",0,0,0]
     ].map(([n,ip,result,duration,bytes_in,bytes_out])=>({time:time(n),ip,result,duration,bytes_in,bytes_out})),
     traffic_content:true,traffic:[t("out","\x93\x9fFROZEN FLOPPY BBS\r\x1e=================\r"),t("out","\x05[M] MESSAGES    [F] FILES    [L] LOGOFF\r"),t("out","\x9eYOUR CHOICE? "),t("in","M\r"),t("out","\x93\x9fMESSAGE BOARDS\r"),t("out","\x051  GENERAL\r2  DEMOSCENE\r3  C64 HARDWARE\r"),t("out","\x9eSELECT BOARD: "),t("in","2\r"),t("out","\x93\x9fDEMOSCENE\r\x1eNEW MESSAGES: 3\r"),t("out","\x05READ NEXT MESSAGE? (Y/N) "),t("in","Y\r")],
-    series:{hour_calls:[4,3,2,4,0,0,1,1,2,0,3,7,3,1,0,2,4,3,5,4,7,8,7,3],hour_fail:[0,0,0,1,0,0,0,0,0,1,0,0,0,0,2,0,0,0,0,0,0,1,0,1],min_in:minutes,min_out:minutes.map((x,i)=>x?Math.floor(Math.abs(4111*Math.cos(i*.83))):0)}};
+    series:{hour_calls:[2,1,0,1,0,0,1,1,1,0,1,2,1,1,0,1,1,2,2,2,3,4,2,1],hour_fail:[0,0,0,1,0,0,0,0,0,1,0,0,0,0,2,0,0,0,0,0,0,1,0,1],min_in:minutes,min_out:minutes.map((x,i)=>x?Math.floor(Math.abs(4111*Math.cos(i*.83))):0)}};
   const event = (age, state, reason, previous_ms) => ({time:time(age), state, reason, previous_ms});
   const hours = [7,3,1,1,0,0,1,1,4,4,6,6,8,7,9,10,8,14,20,19,25,32,20,11];
   snapshot.analytics = {calls:hours.reduce((n,x) => n+x, 0), unique:102, returning:37, average_s:984, longest_s:7718, hours};
+  const days = Array.from({length:90}, (_,i) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 89 + i);
+    const date = d.getFullYear()*10000 + (d.getMonth()+1)*100 + d.getDate();
+    const answered = Math.round(23 + 13*Math.sin(i*.62) + 7*Math.cos(i*2.7));
+    return {date, answered, busy:Math.floor(answered*(.14+.1*Math.sin(i))), occupied_s:answered*941, capacity_s:86400};
+  });
+  const peak = days.reduce((best,d) => d.answered > best.answered ? d : best);
+  snapshot.activity = {days, busy:days.reduce((n,d) => n+d.busy,0), longest_s:10417,
+    peak_day:peak.answered, peak_date:peak.date, peak_24h:52,
+    last:{ago_s:1496, duration_s:281, bytes_in:2294, bytes_out:34124}};
   snapshot.screen_enabled = true;
   snapshot.demo = display();
   Object.assign(snapshot.lines[0], {
@@ -112,7 +123,16 @@
       session_s:online ? phase + (cycle ? 0 : line.session_s) : 0,
       bytes_in:online ? transferred(0) + (cycle ? 0 : line.bytes_in) : 0,
       bytes_out:online ? transferred(1) + (cycle ? 0 : line.bytes_out) : 0};
-    return {...snapshot, seconds:samples, now:stamp(age), uptime_s:snapshot.uptime_s + age,
+    const last = {...snapshot.activity.last, ago_s:1496 + age};
+    if (history.length) {
+      const first = age < 102;
+      const end = Math.floor((age - 42)/60)*60 + 42;
+      const total = index => Array.from({length:42}, (_,i) => traffic(end - 42 + i)[index]).reduce((n,x) => n+x, 0);
+      Object.assign(last, {ago_s:age - end, duration_s:history[0].duration,
+        bytes_in:total(0) + (first ? line.bytes_in : 0), bytes_out:total(1) + (first ? line.bytes_out : 0)});
+    }
+    const activity = {...snapshot.activity, last};
+    return {...snapshot, activity, seconds:samples, now:stamp(age), uptime_s:snapshot.uptime_s + age,
       blocked_count:snapshot.blocklist.length, allowed_count:snapshot.allowlist.length,
       lines:[active], history:[...history, ...snapshot.history]};
   };

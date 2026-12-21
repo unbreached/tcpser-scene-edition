@@ -1033,6 +1033,7 @@ static void dashboard_init_state(const char *tty, int speed, int port, int modem
   g_dash.port = port;
   g_dash.modem_count = modem_count;
   g_dash.start_time = time(NULL);
+  activity_init(&g_dash.activity, g_dash.start_time);
   g_dash.dcd_on = 1;
   g_dash.dsr_on = 1;
   g_dash.serial_fd = -1;
@@ -1272,6 +1273,20 @@ static void transition(dash_line_t *l, dash_phase_t phase, const char *reason) {
   l->phase_ms = now;
 }
 
+void dashboard_activity_tick(time_t now) {
+  unsigned connected = 0;
+  for(int i = 0; i < g_dash.modem_count; i++) connected += g_dash.lines[i].connected;
+  activity_tick(&g_dash.activity, now, g_dash.modem_count, connected);
+}
+
+void dashboard_stat_busy(void) {
+  if(!g_dash.enabled) return;
+  pthread_mutex_lock(&dash_mutex);
+  dashboard_activity_tick(time(NULL));
+  activity_busy(&g_dash.activity);
+  pthread_mutex_unlock(&dash_mutex);
+}
+
 /* Only the bridge writes transitions, including those from AT commands. */
 void dashboard_line_phase(int idx, dash_phase_t phase, const char *reason) {
   if(!g_dash.enabled || idx < 0 || idx >= DASH_MAX_LINES) return;
@@ -1280,6 +1295,7 @@ void dashboard_line_phase(int idx, dash_phase_t phase, const char *reason) {
   modem_config *c = l->cfg;
   if(!c) { pthread_mutex_unlock(&dash_mutex); return; }
   time_t now = time(NULL);
+  dashboard_activity_tick(now);
   if(phase == DASH_GATING || phase == DASH_DIALING || phase == DASH_IDLE) {
     l->outbound = phase == DASH_DIALING;
     l->bytes_in = l->bytes_out = 0;
@@ -1300,6 +1316,7 @@ void dashboard_line_phase(int idx, dash_phase_t phase, const char *reason) {
     if(l->connected) {
       l->outbound = c->conn_type == MDM_CONN_OUTGOING;
       l->session_start = now;
+      if(!l->outbound) activity_answer(&g_dash.activity, now);
       if(webserver_screen_enabled() && !l->outbound) pet_reset(&l->screen);
       l->bytes_in = l->bytes_out = 0;
     }
@@ -1364,7 +1381,11 @@ void dashboard_line_closed(int idx, const char *reason) {
     h->connect_time = l->session_start;
     h->disconnect_time = time(NULL);
     h->duration = (int)((mono_ms() - l->phase_ms) / 1000);
-    if(!l->outbound && webserver_get_port()) record_visit(l, h->duration);
+    dashboard_activity_tick(h->disconnect_time);
+    if(!l->outbound) {
+      activity_end(&g_dash.activity, h->disconnect_time, h->duration, l->bytes_in, l->bytes_out);
+      if(webserver_get_port()) record_visit(l, h->duration);
+    }
     h->result = 3;
     h->bytes_in = (int)l->bytes_in;
     h->bytes_out = (int)l->bytes_out;
@@ -1617,6 +1638,8 @@ void dashboard_save_stats(const char *path) {
   fprintf(f, "gate_fail=%lu\n", g_dash.gate_fail);
   fprintf(f, "bytes_in=%lu\n", g_dash.bytes_in);
   fprintf(f, "bytes_out=%lu\n", g_dash.bytes_out);
+  dashboard_activity_tick(time(NULL));
+  activity_save(&g_dash.activity, f);
   /* Persist connection history (newest first) */
   if(g_dash.history_count > 0) {
     fprintf(f, "# Connection history\n");
@@ -1684,7 +1707,7 @@ void dashboard_load_stats(const char *path) {
         g_dash.history_head = (g_dash.history_head + 1) % DASH_HISTORY_LINES;
         g_dash.history_count++;
       }
-    }
+    } else activity_load(&g_dash.activity, line);
   }
   /* Files store newest first. The ring's newest slot is head - 1. */
   for(int i = 0, j = g_dash.history_count - 1; i < j; i++, j--) {

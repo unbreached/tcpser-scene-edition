@@ -1,5 +1,5 @@
 .\"                                      Hey, EMACS: -*- nroff -*-
-.TH TCPSER 1 "December 20, 2026" "tcpser 1.6.0"
+.TH TCPSER 1 "December 20, 2026" "tcpser 1.6.1"
 .SH NAME
 tcpser \- Hayes compatible modem emulator over TCP/IP
 .SH SYNOPSIS
@@ -146,6 +146,12 @@ Sent to the caller when nobody answers.
 \fB\-B\fP, \fB\-\-busy\fP \fIFILE\fP
 Sent to the caller when every line is busy.
 .TP
+\fB\-\-maintenance\fP
+Send a maintenance screen to new callers on all ports. An operator can resume calls from the console.
+.TP
+\fB\-\-maintenance\-file\fP \fIFILE\fP
+Optional raw text or PETSCII screen for maintenance mode. Uses \fB\-\-busy\-hold\fP. Setting a file alone leaves calls enabled.
+.TP
 \fB\-\-busy\-hold\fP \fISECONDS\fP
 How long a caller who got the busy screen stays connected before tcpser hangs up (default 8 s, 0 = at once, max 60). Terminal programs print their own "disconnected" line when the call drops, which scrolls a full\-screen picture; the hold gives the caller time to see it first.
 .TP
@@ -166,7 +172,7 @@ Hex traces: \fBm\fP/\fBM\fP modem in/out, \fBs\fP/\fBS\fP serial in/out, \fBi\fP
 Connection CSV log (created mode 0600).
 .TP
 \fB\-Y\fP, \fB\-\-stats\fP \fIFILE\fP
-Persist counters across restarts (saved every 60 s and on exit).
+Persist counters, records, recent call history and 90 days of activity (saved every 60 s and on exit).
 .SS "Recovery / limits"
 .TP
 \fB\-w\fP, \fB\-\-watchdog\fP \fISECONDS\fP
