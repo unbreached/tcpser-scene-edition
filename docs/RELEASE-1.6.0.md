@@ -3,8 +3,8 @@
 ## Try the console
 
 Run `./tcpser demo` and open [the loopback console](http://127.0.0.1:8080/).
-Choose **5 Monitor** to see a fictional BBS call. Switch to line 1 to see a
-call waiting for an answer. **F3 Callers** shows activity across all lines.
+Choose **5 Monitor** to see the current BBS call on a single modem.
+**F3 Callers** shows previous calls and aggregate statistics.
 Use `./tcpser demo -H 8181` to choose another port. Ctrl-C stops the demo.
 It ignores service configuration, opens no caller or ip232 sockets, runs no
 hooks and exposes no live API.
@@ -12,7 +12,10 @@ hooks and exposes no live API.
 ### Leave a dashboard on screen
 
 Press **6** or open [the dashboard](http://127.0.0.1:8080/dashboard).
-The demo simulates traffic and a second line answering and disconnecting.
+The demo shows one caller at a time. At hangup the display switches to
+the last call summary. The next caller passes the gate and rings before
+the session timer starts over. Live installations with multiple modems
+still show all configured lines.
 In live use the display follows the existing console sign-in policy.
 Choose a viewer session on shared machines. Session expiry still applies.
 

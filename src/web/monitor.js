@@ -95,6 +95,10 @@ window.createMonitor = function ({ $, span, timeOf, fmtDur, b64, GFX }) {
       if (d.lines.some((l) => String(l.id) === previous)) channel.value = previous;
     }
     const l = d.lines.find((line) => String(line.id) === channel.value);
+    const single = d.lines.length === 1;
+    channel.hidden = channel.labels[0].hidden = single;
+    $("single-device").hidden = !single;
+    $("single-device").textContent = single ? l.ip232 || l.device : "";
     const list = $("timeline");
     list.replaceChildren();
     if (!l) return clear("Waiting for a modem.");

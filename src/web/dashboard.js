@@ -25,8 +25,7 @@
     return [n.toFixed(i && n < 100 ? 1 : 0), ["B","KB","MB","GB","TB","PB"][i]];
   }
   const size = n => bytes(n).join(" ");
-  const demo = window.__TCPSER_SNAPSHOT__;
-  const start = Date.now();
+  const demo = window.tcpserDemoDashboard;
   let snapshot, received = 0, page = 0, linePage = 0, connected = false;
   const tabs = Array.from(document.querySelectorAll("nav button"));
   const prefersStill = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -95,6 +94,47 @@
     connected:["Online","ok"], ringing:["Ringing","warn"], gating:["Gate","in"],
     dialing:["Dialing","out"], idle:["Idle","dim"]
   };
+  function signals(l) {
+    const flags = span("");
+    for (const key of ["dcd","dtr"]) {
+      const flag = span(key, "signal" + (l[key] ? " active" : ""));
+      flag.setAttribute("aria-label", key.toUpperCase() + (l[key] ? " on" : " off"));
+      flags.append(flag);
+    }
+    return flags;
+  }
+
+  function singleLine(l, history) {
+    const active = l.state === "connected", idle = l.state === "idle";
+    const ready = idle && l.link === "attached";
+    const [label, colour] = idle ? (ready ? ["Ready","in"] : ["Offline","bad"]) : states[l.state];
+    $("online").replaceChildren(span(label, colour));
+    $("line-heading").textContent = active ? "Current call" : "Modem";
+    $("line-label").textContent = l.receive_only ? "Receive only" : "Dial enabled";
+    const row = el("div", "", "line single");
+    const hero = el("div", "", "call");
+    const summary = el("div", "", "session");
+    if (active) {
+      const timer = el("time", seconds(l.session_s));
+      timer.dataset.duration = l.session_s;
+      const since = l.since ? "Online since " + time(new Date(l.since)) : "Online";
+      hero.append(el("strong", since, "ok"), timer);
+      summary.append(span("↓ In " + size(l.bytes_in), "in"), span("↑ Out " + size(l.bytes_out), "out"),
+        span(l.direction === "outbound" ? "Outbound" : "Inbound", "dim"));
+    } else {
+      const message = ready ? "Waiting for a caller" : idle ?
+        (l.link === "waiting" ? "Waiting for emulator" : "Reconnecting modem") : l.reason;
+      hero.append(el("strong", message, colour));
+      const last = history.find(h => h.result === "CONNECTED");
+      if (last) summary.append(span("Last call", "dim"), span(time(new Date(last.time))), span(seconds(last.duration)));
+      else summary.append(span("No completed calls yet", "dim"));
+    }
+    const meta = el("div", "", "secondary");
+    meta.append(span(number(l.speed) + " baud · " + (l.gate.mode === "off" ? "No gate" : l.gate.mode + " gate")), signals(l));
+    row.append(hero, meta, summary);
+    return row;
+  }
+
   const perPage = 4;
   function lines(d) {
     const count = d.lines.length;
@@ -102,8 +142,15 @@
     if (linePage >= groups) linePage = 0;
     $("line-next").hidden = groups < 2;
     $("line-next").textContent = (linePage + 1) + " / " + groups + " ›";
-    $("line-label").textContent = count ? d.lines.filter(l => l.link === "attached").length + " / " + count + " attached" : "";
+    $("online-label").textContent = count === 1 ? "BBS status" : "Lines online";
     $("lines").classList.toggle("compact", count > 2);
+    if (count === 1) {
+      $("lines").replaceChildren(singleLine(d.lines[0], d.history));
+      return;
+    }
+    $("line-heading").textContent = "Modem lines";
+    $("line-label").textContent = count ? d.lines.filter(l => l.link === "attached").length + " / " + count + " attached" : "";
+    $("online").replaceChildren(String(d.lines.filter(l => l.state === "connected").length),el("small", "/ " + count));
     const rows = d.lines.slice(linePage * perPage, (linePage + 1) * perPage).map(l => {
       const row = el("div", "", "line");
       const primary = el("div", "", "primary"), secondary = el("div", "", "secondary");
@@ -111,19 +158,10 @@
       const timer = el("time", l.state === "connected" ? seconds(l.session_s) : "—");
       if (l.state === "connected") timer.dataset.duration = l.session_s;
       primary.append(span("Line " + pad(l.id)), el("strong", state[0], state[1]), timer);
-      const signal = key => span(key, "signal" + (l[key.toLowerCase()] ? " active" : ""));
-      const flags = span("");
-      flags.append(signal("DCD"),signal("DTR"));
       const details = [number(l.speed) + " baud", l.direction === "outbound" ? "Outbound" : l.caller_port ? ":" + l.caller_port : "",
         l.gate.mode === "off" ? "No gate" : l.gate.mode].filter(Boolean);
-      secondary.append(span(details.join(" · ")), flags);
+      secondary.append(span(details.join(" · ")), signals(l));
       row.append(primary, secondary);
-      if (count === 1) {
-        const summary = el("div", "", "session");
-        summary.append(span("↓ " + size(l.bytes_in), "in"), span("↑ " + size(l.bytes_out), "out"),
-          span(l.receive_only ? "Receive only" : "Dial enabled", "dim"));
-        row.append(summary);
-      }
       return row;
     });
     $("lines").replaceChildren(...(count ? rows : [span("Waiting for modem", "empty")]));
@@ -179,7 +217,7 @@
       const events = d.lines.flatMap(l => l.timeline.map(e => ({...e, id:l.id})));
       events.sort((x,y) => Date.parse(y.time) - Date.parse(x.time));
       for (const e of events.slice(0,4))
-        rows.push(record(time(new Date(e.time)), "Ln " + pad(e.id), e.reason, states[e.state][1], "event"));
+        rows.push(record(time(new Date(e.time)), d.lines.length === 1 ? e.state : "Ln " + pad(e.id), e.reason, states[e.state][1], "event"));
     }
     $("records").replaceChildren(...(rows.length ? rows : [span("Waiting for calls","empty")]));
   }
@@ -212,7 +250,6 @@
     status(demo ? "Demo" : "Live", demo ? "demo" : "live");
     const ports = new Set(d.lines.flatMap(l => l.ports));
     $("ports").textContent = "TCP " + ([...ports].join(" · ") || d.listen_port);
-    $("online").replaceChildren(String(d.lines.filter(l => l.state === "connected").length),el("small", "/ " + d.lines.length));
     $("calls").textContent = number(sum(d.series.hour_calls));
     $("drops").textContent = number(d.stats.dropped);
     for (const dir of ["in","out"]) {
@@ -330,37 +367,12 @@
     e.preventDefault();
   });
 
-  // Give the isolated demo an advancing clock and repeatable sample traffic.
-  function sample() {
-    const age = Math.floor((Date.now() - start) / 1000);
-    const seconds = Array.from({length:60}, (_,i) => {
-      const t = i + age;
-      const burst = Math.max(0, Math.cos(t * .36) + .64);
-      return [Math.floor(Math.abs(28*Math.sin(t*7.9)*burst)), Math.floor(Math.abs(480*Math.sin(t*1.14)*burst))];
-    });
-    // Line 0 stays online while the second line cycles through a sample call.
-    const phase = age % 60;
-    const steps = [[0,"ringing","waiting for answer"], [8,"connected","answered"],
-      [42,"idle","remote hangup"], [57,"gating","pre-connect"]];
-    const recent = steps.filter(([t]) => t <= phase).reverse().map(([t,state,reason]) => ({
-      time:new Date(start + (age - phase + t) * 1000).toISOString(), state, reason
-    }));
-    const [first, second] = demo.lines;
-    const state = recent[0].state;
-    return {...demo, seconds, now:new Date().toISOString(), uptime_s:demo.uptime_s + age,
-      blocked_count:demo.blocklist.length, allowed_count:demo.allowlist.length,
-      lines:[
-        {...first, session_s:first.session_s + age},
-        {...second, state, dcd:state === "connected", session_s:state === "connected" ? phase - 8 : 0,
-          caller_port:state === "idle" ? null : second.caller_port, timeline:[...recent, ...second.timeline.slice(1)]}
-      ]};
-  }
   let pending = false, retry;
   async function refresh() {
     if (pending || document.hidden || $("dashboard").hidden) return;
     clearTimeout(retry);
     if (demo) {
-      render(sample());
+      render(demo());
       retry = setTimeout(refresh,1000);
       return;
     }

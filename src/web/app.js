@@ -140,7 +140,7 @@
   }
   function renderLines(lines) {
     const host = $("lines"); host.textContent = "";
-    $("line-count").textContent = lines.filter((l) => l.state === "connected").length + " / " + lines.length + " ONLINE";
+    $("line-count").textContent = lines.length === 1 ? "" : lines.filter((l) => l.state === "connected").length + " / " + lines.length + " ONLINE";
     lines.forEach((l) => {
       const row = document.createElement("div"); row.className = "rec line";
       const on = l.state === "connected";

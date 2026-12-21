@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark">
 <title>TCPSER Dashboard</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/dashboard.css?v=160c">
+<link rel="stylesheet" href="/dashboard.css?v=160d">
 </head>
 <body>
 <section id="locked" class="login-panel" hidden>
@@ -40,7 +40,7 @@
   </header>
 
   <dl id="totals" aria-label="System totals">
-    <div><dt>Lines online</dt><dd id="online">—</dd></div>
+    <div><dt id="online-label">BBS status</dt><dd id="online">—</dd></div>
     <div><dt>Calls <small>24h</small></dt><dd id="calls">—</dd></div>
     <div><dt><span class="in">↓</span> Data in</dt><dd id="bytes-in">—</dd></div>
     <div><dt><span class="out">↑</span> Data out</dt><dd id="bytes-out">—</dd></div>
@@ -49,7 +49,7 @@
 
   <div class="pair fixed">
     <section class="panel lines" aria-labelledby="lines-title">
-      <h2 id="lines-title">Modem lines
+      <h2 id="lines-title"><b id="line-heading">Modem</b>
         <span id="line-label"></span>
         <button id="line-next" type="button" aria-label="Next modem lines" hidden></button>
       </h2>
@@ -101,8 +101,8 @@
     </div>
   </footer>
 </main>
-<script src="/login.js?v=160c"></script>
-<script src="/demo.js?v=160c"></script>
-<script src="/dashboard.js?v=160c"></script>
+<script src="/login.js?v=160d"></script>
+<script src="/demo.js?v=160d"></script>
+<script src="/dashboard.js?v=160d"></script>
 </body>
 </html>

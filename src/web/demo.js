@@ -32,18 +32,28 @@
     return {text:encode(text), attr:encode(attr), x:25, y:21, lower:false};
   }
   const now=new Date().toISOString(), time=(s)=>new Date(Date.parse(now)-s*1000).toISOString();
-  const l=(id,dev,peer,duration,inb,out,dcd)=>({id,device:dev,speed:38400,state:peer?"connected":"idle",peer,session_s:duration,bytes_in:inb,bytes_out:out,dcd,dtr:true});
   const t=(dir,text)=>({dir,bytes:text.length,raw:btoa(text)});
   const minutes=Array.from({length:60},(_,i)=>(i>56||i<14||i>24&&i<37||i>41&&i<49)? Math.floor(400*(1+Math.sin(i*12.23))):0);
   const snapshot={now,name:"Frozen Floppy BBS",version:"1.6.0",access:"operator",uptime_s:728515,listen_port:6400,
-    lines:[{...l(0,"/dev/ttyUSB0","192.0.2.64",498,8140,241732,true),link:"attached",direction:"inbound",ports:[6400],caller_port:6400,reason:"answered",gate:{mode:"backspace",timeout:20,fails:3}},
-           {...l(1,"(ip232)","198.51.100.16",0,0,0,false),state:"ringing",link:"attached",ip232:"127.0.0.1:25232",direction:"inbound",ports:[6401],caller_port:6401,reason:"waiting for answer",gate:{mode:"password",timeout:30,fails:3}}],
+    lines:[{
+      id:0, device:"/dev/ttyUSB0", speed:38400, link:"attached", ports:[6400], caller_port:6400,
+      state:"connected", direction:"inbound", peer:"192.0.2.64", reason:"answered", since:time(498),
+      session_s:498, bytes_in:8140, bytes_out:241732, dcd:true, dtr:true,
+      gate:{mode:"backspace", timeout:20, fails:3}
+    }],
     stats:{total_connections:341,dropped:5,gate_pass:322,gate_fail:14,bytes_in:2282153,bytes_out:26553965},
     gate:{mode:"backspace",timeout:20,fails:3},
     blocklist:[{ip:"192.0.2.71",kind:"timed",expires:time(-332)},{ip:"198.51.100.70",kind:"permanent"}],
     allowlist:["198.51.100.16","203.0.113.24"],
-    events:[[1,"line 1: waiting for the BBS to answer"],[498,"line 0: caller 192.0.2.64 connected"],[960,"line 1: hangup requested"],[1752,"blocked 198.51.100.70 after repeated gate failures"],[3260,"allowlist updated"],[4827,"Serial /dev/ttyUSB0 reconnected"]].map(([n,text])=>({text,time:time(n)})),
-    history:[[960,"198.51.100.16","CONNECTED",3824,12783,501521],[1752,"198.51.100.70","GATE_FAIL",0,0,0],[1920,"203.0.113.42","CONNECTED",281,2294,34124],[5266,"203.0.113.24","CONNECTED",529,541,6903],[7899,"192.0.2.71","BLOCKED",0,0,0]].map(([n,ip,result,duration,bytes_in,bytes_out])=>({time:time(n),ip,result,duration,bytes_in,bytes_out})),
+    events:[
+      [498,"Caller 192.0.2.64 connected"], [499,"Ringing"], [500,"Backspace gate passed"],
+      [1496,"Remote hangup"], [1777,"Caller 203.0.113.42 connected"], [1920,"Gate failed"]
+    ].map(([n,text])=>({text,time:time(n)})),
+    history:[
+      [1777,"203.0.113.42","CONNECTED",281,2294,34124], [1920,"198.51.100.70","GATE_FAIL",0,0,0],
+      [6000,"198.51.100.16","CONNECTED",3824,12783,501521], [7266,"203.0.113.24","CONNECTED",529,541,6903],
+      [7899,"192.0.2.71","BLOCKED",0,0,0]
+    ].map(([n,ip,result,duration,bytes_in,bytes_out])=>({time:time(n),ip,result,duration,bytes_in,bytes_out})),
     traffic_content:true,traffic:[t("out","\x93\x9fFROZEN FLOPPY BBS\r\x1e=================\r"),t("out","\x05[M] MESSAGES    [F] FILES    [L] LOGOFF\r"),t("out","\x9eYOUR CHOICE? "),t("in","M\r"),t("out","\x93\x9fMESSAGE BOARDS\r"),t("out","\x051  GENERAL\r2  DEMOSCENE\r3  C64 HARDWARE\r"),t("out","\x9eSELECT BOARD: "),t("in","2\r"),t("out","\x93\x9fDEMOSCENE\r\x1eNEW MESSAGES: 3\r"),t("out","\x05READ NEXT MESSAGE? (Y/N) "),t("in","Y\r")],
     series:{hour_calls:[4,3,2,4,0,0,1,1,2,0,3,7,3,1,0,2,4,3,5,4,7,8,7,3],hour_fail:[0,0,0,1,0,0,0,0,0,1,0,0,0,0,2,0,0,0,0,0,0,1,0,1],min_in:minutes,min_out:minutes.map((x,i)=>x?Math.floor(Math.abs(4111*Math.cos(i*.83))):0)}};
   const event = (age, state, reason, previous_ms) => ({time:time(age), state, reason, previous_ms});
@@ -63,10 +73,47 @@
       event(1780, "gating", "pre-connect", 0)
     ]
   });
-  snapshot.lines[1].timeline = [
-    event(1, "ringing", "waiting for answer", 2447),
-    event(3, "gating", "pre-connect", 957000),
-    event(960, "idle", "operator hangup", 3824000)
-  ];
   window.__TCPSER_SNAPSHOT__ = snapshot;
+
+  // One modem, one carrier. Start mid-call, then leave time for the next
+  // caller to pass the gate and ring. Derive time from the clock so hidden
+  // tabs can resume without running a backlog of simulated events.
+  const start = Date.parse(now);
+  const line = snapshot.lines[0];
+  const stamp = t => new Date(start + t * 1000).toISOString();
+  const traffic = t => {
+    if (t >= 0 && t % 60 >= 42) return [0,0];
+    const burst = Math.max(0, Math.cos(t * .36) + .64);
+    return [Math.floor(Math.abs(28*Math.sin(t*7.9)*burst)), Math.floor(Math.abs(480*Math.sin(t*1.14)*burst))];
+  };
+  window.tcpserDemoDashboard = function () {
+    const age = Math.max(0, Math.floor((Date.now() - start) / 1000));
+    const phase = age % 60, cycle = age - phase;
+    const steps = [[0,"connected","answered"], [42,"idle","remote hangup"],
+      [54,"gating","pre-connect"], [57,"ringing","waiting for answer"]];
+    const timeline = [], history = [];
+    for (let base = cycle; base >= 0 && history.length < 4; base -= 60) {
+      for (const [offset, state, reason] of steps.slice().reverse()) {
+        const t = base + offset;
+        if (t > age || !t) continue;
+        timeline.push({time:stamp(t), state, reason});
+        if (state === "idle") history.push({time:stamp(base || -line.session_s), result:"CONNECTED",
+          duration:42 + (base ? 0 : line.session_s)});
+      }
+    }
+    timeline.push(...line.timeline);
+    const {state, reason} = timeline[0], online = state === "connected";
+    const samples = Array.from({length:60}, (_,i) => traffic(age - 59 + i));
+    const transferred = index => samples.slice(59 - phase).reduce((n,pair) => n + pair[index], 0);
+    const active = {...line, state, reason, timeline, dcd:online,
+      caller_port:state === "idle" ? null : line.caller_port,
+      direction:state === "idle" ? null : "inbound",
+      since:online ? stamp(cycle || -line.session_s) : null,
+      session_s:online ? phase + (cycle ? 0 : line.session_s) : 0,
+      bytes_in:online ? transferred(0) + (cycle ? 0 : line.bytes_in) : 0,
+      bytes_out:online ? transferred(1) + (cycle ? 0 : line.bytes_out) : 0};
+    return {...snapshot, seconds:samples, now:stamp(age), uptime_s:snapshot.uptime_s + age,
+      blocked_count:snapshot.blocklist.length, allowed_count:snapshot.allowlist.length,
+      lines:[active], history:[...history, ...snapshot.history]};
+  };
 })();

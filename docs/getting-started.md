@@ -34,8 +34,8 @@ webhook, a serial-loss scenario). It needs only Python 3.
 ## 2. Try it without hardware
 
 Run `./tcpser demo` and visit [the local console](http://127.0.0.1:8080/).
-Press **5** to switch between two simulated lines, or **F3** for caller
-statistics. The demo uses no modem, configuration file, log or live API.
+Press **6** to watch one modem cycle through calls, **5** for the current
+call’s PETSCII screen, or **F3** for caller statistics. The demo uses no modem, configuration file, log or live API.
 Use `./tcpser demo -H 8181` to change the port. Stop with Ctrl-C before
 starting a service on that port.
 

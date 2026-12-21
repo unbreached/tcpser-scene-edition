@@ -268,8 +268,10 @@ in `src/web/` and is embedded into the binary at build time.
 
 Open [`/dashboard`](http://127.0.0.1:8080/dashboard) on the console host or
 press **6**. The top half tracks modem lines, connected time, traffic and
-totals. The lower panels rotate through calls, caller patterns, security
-and line events. More than four modems appear in rotating groups of four.
+totals. With one modem, **Current call** shows the start time, duration and
+bytes transferred. After hangup, the last call summary stays visible until
+the next answer. The lower panels rotate through calls, caller patterns,
+security and line events. Multiple modems appear in groups of up to four.
 
 - **F** toggles full screen. If the browser declines, the display fills
   the window. Move the pointer or press a key to bring the controls back.

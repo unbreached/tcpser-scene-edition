@@ -56,7 +56,9 @@ async function test(page, url, modem) {
   await page.keyboard.press("6");
   await page.locator("#link.live").waitFor();
   assert.equal(page.url(), url + "dashboard");
-  assert.match(await page.locator("#lines").innerText(), /ONLINE/i);
+  assert.match(await page.locator("#online").innerText(), /ONLINE/i);
+  assert.match(await page.locator("#line-heading").innerText(), /CURRENT CALL/i);
+  assert.equal(await page.locator("time[data-duration]").count(), 1);
   assert.doesNotMatch(await page.locator("body").innerText(), /TEST BBS|127\.0\.0\.1/);
   await page.getByRole("link", {name:"Console"}).click();
   await hangup.waitFor();
@@ -144,11 +146,13 @@ async function main() {
       await sample.getByText("DEMO", {exact:true}).waitFor();
       await sample.keyboard.press("5");
       await sample.locator("#screen").waitFor();
-      await sample.selectOption("#channel", "1");
-      assert.equal(await sample.locator("#screen").isVisible(), false);
+      assert.equal(await sample.locator("#channel").isVisible(), false);
+      assert.equal(await sample.locator("#channel option").count(), 1);
+      assert.equal(await sample.locator("#lines .line").count(), 1);
       await sample.keyboard.press("4");
       assert.equal(await sample.locator("#allow-form").isVisible(), false);
       await sample.clock.install();
+      await sample.clock.pauseAt(new Date(Date.now() + 5000));
       await sample.locator(".dashboard-link").click();
       await sample.locator("#lines .line").first().waitFor();
       const panel = () => sample.locator("nav [aria-pressed=true]").textContent();
@@ -157,11 +161,20 @@ async function main() {
       await sample.clock.fastForward(11000);
       assert.equal(await panel(), "Callers");
       await sample.click("#rotation");
-      assert.equal(await sample.locator("time[data-duration]").count(), 2);
+      assert.equal(await sample.locator("time[data-duration]").count(), 1);
       const duration = await sample.locator("time[data-duration]").first().textContent();
       await sample.clock.fastForward(11000);
       assert.equal(await panel(), "Callers");
       assert.notEqual(await sample.locator("time[data-duration]").first().textContent(), duration);
+      // One modem hangs up before the next gate, ring and answer.
+      for (const [advance, state] of [[22000,"Ready"], [11000,"Gate"], [3000,"Ringing"], [4000,"Online"]]) {
+        await sample.clock.fastForward(advance);
+        assert.equal(await sample.locator("#online").textContent(), state);
+        assert.equal(await sample.locator("#lines .line").count(), 1);
+        assert.equal(await sample.locator("time[data-duration]").count(), state === "Online" ? 1 : 0);
+        if (state === "Ready") assert.match(await sample.locator("#lines").innerText(), /WAITING FOR A CALLER/i);
+      }
+      assert.equal(await sample.locator("time[data-duration]").textContent(), "00:00:02");
       await sample.keyboard.press("ArrowRight");
       assert.equal(await panel(), "Security");
       await sample.keyboard.press("ArrowRight");
