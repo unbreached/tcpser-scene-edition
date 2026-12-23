@@ -17,7 +17,6 @@
   const fmtUp = (s) => { const d = (s / 86400) | 0, h = ((s % 86400) / 3600) | 0, m = ((s % 3600) / 60) | 0; return (d ? d + "D " : "") + String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0"); };
   const timeOf = (iso) => { const d = new Date(iso); return isNaN(d) ? "--:--:--" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }); };
   const dateOf = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString(); };
-  const BLOCKS = " ▁▂▃▄▅▆▇█";
   const PAGES = ["status", "callers", "traffic", "security", "monitor"];
   const PAGE_KEYS = { F2: "status", F3: "callers", F4: "traffic", F6: "security", "1": "status", "2": "callers", "3": "traffic", "4": "security", "5": "monitor" };
 
@@ -88,40 +87,37 @@
     flush();
   }
 
-  // ---- charts: block glyph bars on the character grid --------------------
-  function bars(el, values, opts) {
+  // One block per time bucket, all the way down to a phone-sized display.
+  function bars(el, values, label, describe, format = String) {
     const max = Math.max(1, ...values);
-    el.textContent = "";
-    values.forEach((v, i) => {
-      const lvl = v === 0 ? 0 : Math.max(1, Math.round((v / max) * 8));
-      const s = document.createElement("span");
-      s.textContent = lvl ? BLOCKS[lvl] : "·";
-      if (!lvl) s.classList.add("zero");
-      if (!opts.fixed && i === values.length - 1) s.classList.add("now");
-      s.title = (opts.label ? opts.label(i) + ": " : "") + (opts.fmt ? opts.fmt(v) : v);
-      el.appendChild(s);
+    const blocks = values.map((value, i) => {
+      const block = span("", "");
+      block.dataset.level = value ? Math.max(1, Math.round(8 * value / max)) : 0;
+      block.title = describe(i) + " · " + format(value);
+      return block;
     });
+    el.replaceChildren(...blocks);
+    el.setAttribute("aria-label", label + ". " + (Math.max(...values) ?
+      "Peak " + format(max) + " at " + describe(values.indexOf(max)) : "No activity"));
   }
   function renderCharts(d) {
-    const s = d.series; if (!s) return;
-    const calls = s.hour_calls, fails = s.hour_fail;
-    const hourOf = (i) => String(new Date(Date.parse(d.now) - (23 - i) * 3600000).getHours()).padStart(2, "0");
-    bars($("ch-calls"), calls, { label: (i) => "hour " + hourOf(i), fmt: (v) => v + " call" + (v === 1 ? "" : "s") });
-    bars($("ch-fail"), fails, { label: (i) => "hour " + hourOf(i), fmt: (v) => v + " fail" + (v === 1 ? "" : "s") });
-    let axs = ""; for (let i = 0; i < 24; i++) { if (i % 6 === 0) { axs += hourOf(i); i++; } else axs += " "; }
-    $("ax-hours").textContent = axs.slice(0, 24) + "  local";
-    const sumC = calls.reduce((a, b) => a + b, 0), sumF = fails.reduce((a, b) => a + b, 0), peak = Math.max(0, ...calls);
-    $("calls-sum").textContent = `${sumC} TOTAL · PEAK ${peak}/H`;
-    $("fail-sum").textContent = `${sumF} TOTAL`;
-    // narrow screens get the last 30 minutes so the chart stays on the grid
-    const narrow = $("ch-in").clientWidth < 550, win = narrow ? 30 : 60;
-    const mIn = s.min_in.slice(-win), mOut = s.min_out.slice(-win);
-    bars($("ch-in"), mIn, { label: (i) => (win - 1 - i) + " min ago", fmt: fmtBytes });
-    bars($("ch-out"), mOut, { label: (i) => (win - 1 - i) + " min ago", fmt: fmtBytes });
-    $("ax-min").textContent = ("-" + (win - 1) + "m").padEnd(win - 3, " ") + "now";
-    const tIn = mIn.reduce((a, b) => a + b, 0), tOut = mOut.reduce((a, b) => a + b, 0);
-    { const t = $("traf-sum"); t.textContent = `${win} MIN  `; t.append(span("dn", "↓" + fmtBytes(tIn)), " ", span("up", "↑" + fmtBytes(tOut))); }
-    $("act-sub").textContent = "AS OF " + timeOf(d.now) + " " + dateOf(d.now);
+    const s = d.series;
+    if (!s) return;
+    const total = values => values.reduce((n, v) => n + v, 0);
+    const hour = i => String(new Date(Date.parse(d.now) - (23-i)*3600000).getHours()).padStart(2, "0");
+    const hourLabel = i => hour(i) + ":00";
+    const minute = i => i === 59 ? "Now" : (59-i) + " min ago";
+    bars($("ch-calls"), s.hour_calls, "Calls per hour", hourLabel);
+    bars($("ch-fail"), s.hour_fail, "Gate failures and drops per hour", hourLabel);
+    for (const id of ["ax-hours", "ax-fails"])
+      $(id).replaceChildren(...[0,6,12,18,23].map(i => span("",hour(i))));
+    $("calls-sum").textContent = total(s.hour_calls) + " · peak " + Math.max(...s.hour_calls) + "/h";
+    $("fail-sum").textContent = total(s.hour_fail) + " in 24h";
+    bars($("ch-in"), s.min_in, "Bytes from callers per minute", minute, fmtBytes);
+    bars($("ch-out"), s.min_out, "Bytes to callers per minute", minute, fmtBytes);
+    $("traf-sum").replaceChildren(span("in", "↓ " + fmtBytes(total(s.min_in))),
+      " ", span("out", "↑ " + fmtBytes(total(s.min_out))));
+    $("act-sub").textContent = "Updated " + timeOf(d.now);
   }
 
   // ---- records ------------------------------------------------------------
@@ -136,22 +132,26 @@
   const gateDescription = (gate) => gate.mode === "off" ? "OFF" :
     `${gate.mode.toUpperCase()} ${gate.timeout}S / BLOCK AFTER ${gate.fails}`;
   function hangup(l) {
-    ask(`HANG UP LINE ${l.id} (${l.peer})?`, () =>
+    ask(`Hang up line ${l.id} (${l.peer})?`, () =>
       act(`/api/line/${l.id}/hangup`, `HANGUP REQUESTED ON LINE ${l.id}`, { "X-Tcpser-Call": l.call_id }));
   }
   function renderLines(lines) {
     const host = $("lines"); host.textContent = "";
-    $("line-count").textContent = lines.length === 1 ? "" : lines.filter((l) => l.state === "connected").length + " / " + lines.length + " ONLINE";
+    const single = lines.length === 1;
+    host.closest(".scr").classList.toggle("single", single);
+    $("t-lines").querySelector(".hi").textContent = single ? "Line " + lines[0].id : "Modem lines";
+    $("line-count").textContent = single ? lines[0].device + " · " + lines[0].speed.toLocaleString("en-US") + " baud" :
+      lines.filter(l => l.state === "connected").length + " of " + lines.length + " online";
     lines.forEach((l) => {
       const row = document.createElement("div"); row.className = "rec line";
       const on = l.state === "connected";
       const led = (label, active) => {
-        const el = field(label, active ? "●" : "○", active ? "led" : "led-off");
+        const el = field(label, single ? label : active ? "●" : "○", active ? "led" : "led-off");
         el.setAttribute("aria-label", label + (active ? " on" : " off"));
         return el;
       };
-      row.append(field("Line", l.id), field("Device", l.device), field("Baud", l.speed),
-                 field("State", on ? "ONLINE" : l.state.toUpperCase(),
+      if (!single) row.append(field("Line", l.id), field("Device", l.device), field("Baud", l.speed));
+      row.append(field("State", on ? "ONLINE" : l.state.toUpperCase(),
                        on ? "st-on" : l.state === "idle" ? "st-off" : "warn"),
                  field("Peer", l.peer || "—"), field("Duration", on ? fmtDur(l.session_s) : "—"),
                  field("In", on ? fmtBytes(l.bytes_in) : "—", "in"), field("Out", on ? fmtBytes(l.bytes_out) : "—", "out"),
@@ -170,7 +170,7 @@
       detail.append(span(l.link === "attached" ? "dim" : "warn", link), span("dim", route));
       if (l.receive_only) detail.append(span("ok", "RECEIVE ONLY"));
       if (l.gate) detail.append(span("dim", "GATE " + l.gate.mode.toUpperCase()));
-      if (l.reason && l.reason !== "ready") detail.append(span("dim", l.reason.toUpperCase()));
+      if (l.reason && l.reason !== "ready" && l.reason !== "answered") detail.append(span("dim", l.reason.toUpperCase()));
       row.append(detail);
       host.appendChild(row);
     });
@@ -178,8 +178,8 @@
   }
   const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
   function actBtn(text, cls, fn, key) { const b = document.createElement("button"); b.type = "button"; b.className = "act" + (cls ? " " + cls : ""); b.textContent = text; b.onclick = fn; b.dataset.focusKey = text + key; return b; }
-  const allowIp = (ip) => ask(`ALLOW ${ip}? IT WILL NEVER BE BLOCKED OR RATE LIMITED`, () => act("/api/allow/" + ip, `${ip} ALLOWED`));
-  const unallowIp = (ip) => ask(`REMOVE ${ip} FROM THE ALLOWLIST?`, () => act("/api/unallow/" + ip, `${ip} REMOVED FROM THE ALLOWLIST`));
+  const allowIp = (ip) => ask(`Allow ${ip} to skip blocks and rate limits? The gate still applies.`, () => act("/api/allow/" + ip, `${ip} ALLOWED`));
+  const unallowIp = (ip) => ask(`Remove ${ip} from the allowlist?`, () => act("/api/unallow/" + ip, `${ip} REMOVED FROM THE ALLOWLIST`));
   function renderAllowlist(al) {
     const ul = $("allowlist"); ul.textContent = ""; $("allow-empty").hidden = al.length > 0; $("allow-count").textContent = al.length ? String(al.length) : "";
     al.forEach((ip) => { const li = document.createElement("li"); li.append(span("ip", ip)); if (!readOnly) li.append(actBtn("REMOVE", "", () => unallowIp(ip), ip)); ul.appendChild(li); });
@@ -207,8 +207,8 @@
     const peak = Math.max(...a.hours);
     const hour = (h) => String(h).padStart(2, "0") + ":00";
     $("peak").textContent = a.calls ? "BUSIEST HOUR  " + hour(a.hours.indexOf(peak)) + " · " + peak : "SERVER HOUR";
-    bars($("by-hour"), a.hours, {fixed:true, label:hour});
-    $("visit-note").textContent = "LAST 256 COMPLETED INBOUND CALLS SINCE STARTUP  ·  SERVER TIME  ·  RETURNING IPS HAVE TWO OR MORE CALLS";
+    bars($("by-hour"), a.hours, "Incoming calls by server hour", hour);
+    $("visit-note").textContent = "Up to 256 completed calls since startup. Hours use server time. Returning addresses have called at least twice.";
   }
   function renderCallers(hist, allowed) {
     const host = $("callers"); host.textContent = ""; $("callers-empty").hidden = hist.length > 0;
@@ -249,7 +249,7 @@
   function renderEvents(ev) {
     [["events", "events-empty", ev], ["events-short", "events-short-empty", ev.slice(0, 5)]].forEach(([id, emptyId, list]) => {
       const ul = $(id); ul.textContent = ""; $(emptyId).hidden = list.length > 0;
-      list.forEach((e) => { const li = document.createElement("li"); li.append(span("time num", timeOf(e.time)), span(evClass(e.text), e.text.toUpperCase())); ul.appendChild(li); });
+      list.forEach((e) => { const li = document.createElement("li"); li.append(span("time num", timeOf(e.time)), span(evClass(e.text), e.text)); ul.appendChild(li); });
     });
   }
   function render(d) {
@@ -264,15 +264,18 @@
     $("allow-form").hidden = readOnly;
     $("maintenance").hidden = readOnly || !!window.__TCPSER_SNAPSHOT__;
     $("maintenance").textContent = d.maintenance ? "RESUME CALLS" : "PAUSE CALLS";
-    $("incoming").textContent = d.maintenance ? "MAINTENANCE ON" : "INCOMING CALLS";
+    $("incoming").textContent = d.maintenance ? "MAINTENANCE ON" : "Incoming calls enabled";
     $("incoming").classList.toggle("warn", !!d.maintenance);
-    $("bbs-name").textContent = (d.maintenance ? "MAINTENANCE · " : "") + (d.name || "TCPSER CONSOLE");
+    window.tcpserStation.masthead($("bbs-name"), d.name || "TCPSER");
+    $("paused").hidden = !d.maintenance;
     document.title = (d.name || "tcpser") + " console";
     $("version").textContent = d.version; $("uptime").textContent = fmtUp(d.uptime_s);
     $("c-conn").textContent = d.stats.total_connections; $("c-pass").textContent = d.stats.gate_pass; $("c-fail").textContent = d.stats.gate_fail;
     $("c-drop").textContent = d.stats.dropped; $("c-in").textContent = fmtBytes(d.stats.bytes_in); $("c-out").textContent = fmtBytes(d.stats.bytes_out);
     const mixed = d.lines.some((l) => l.gate && gateDescription(l.gate) !== gateDescription(d.gate));
-    $("gate").textContent = mixed ? "VARIES BY LINE" : gateDescription(d.gate);
+    $("gate").textContent = mixed ? "Per line" : d.gate.mode;
+    $("gate-detail").textContent = mixed ? "See Security for each modem’s gate settings." :
+      d.gate.mode === "off" ? "" : "Gate timeout " + d.gate.timeout + "s · Block after " + d.gate.fails + (d.gate.fails === 1 ? " failure" : " failures");
     $("gate-summary").hidden = mixed;
     $("gate-lines").replaceChildren();
     if (mixed) for (const l of d.lines) {
@@ -282,10 +285,11 @@
     }
     $("g-mode").textContent = d.gate.mode.toUpperCase();
     $("g-timeout").textContent = d.gate.mode !== "off" ? d.gate.timeout + " S" : "-";
-    $("g-fails").textContent = d.gate.mode !== "off" ? d.gate.fails + " FAILURES" : "-";
+    $("g-fails").textContent = d.gate.mode !== "off" ? d.gate.fails + (d.gate.fails === 1 ? " FAILURE" : " FAILURES") : "-";
     const ports = new Set(d.lines.flatMap((l) => l.ports || []));
     $("listen").textContent = ":" + (ports.size ? [...ports].join(" :") : d.listen_port);
-    $("clock").textContent = dateOf(d.now) + " " + timeOf(d.now);
+    $("clock").textContent = timeOf(d.now);
+    $("date").textContent = new Date(d.now).toLocaleDateString("en-GB",{weekday:"short",day:"2-digit",month:"short",year:"numeric"});
     // render only what is on screen (plus the cheap bits), the rest on page switch
     if (page === "status") { renderLines(d.lines); renderCharts(d); }
     const allowed = d.allowlist || [];
@@ -301,7 +305,12 @@
   }
 
   // ---- transport ---------------------------------------------------------
-  function setLink(text, cls) { const e = $("live-text"); e.textContent = text; e.className = cls || ""; }
+  function setLink(text, cls) {
+    const e = $("live-text");
+    e.textContent = text;
+    e.className = cls || "";
+    $("console").classList.toggle("stale", text === "RECONNECTING");
+  }
   let retry, stopped = false;
   const post = (path, headers) => fetch(path, {
     method: "POST", headers: { "X-Requested-With": "tcpser", ...headers }
@@ -375,17 +384,18 @@
   if (window.__TCPSER_SNAPSHOT__) {
     const data = window.__TCPSER_SNAPSHOT__;
     render(data);
-    setLink(data.demo ? "SAMPLE" : "SNAPSHOT", "warn");
+    $("console").classList.toggle("sample", !!data.demo);
+    setLink(data.demo ? "Sample calls" : "Snapshot", "dim");
     for (const key of ["F10", "F12"]) $("fkeys").querySelector('[data-f="' + key + '"]').disabled = true;
-    msg(data.demo ? "DEMO  ·  SAMPLE CALLS ONLY  ·  5 PETSCII MONITOR  ·  6 DASHBOARD" : "STATIC SNAPSHOT. ACTIONS ARE INERT. USE 1-5 TO SWITCH SCREENS.");
+    if (!data.demo) msg("Saved snapshot. Actions are unavailable.");
   }
   else refresh();
   $("maintenance").onclick = () => {
     if (readOnly || !lastData) return;
     if (lastData.maintenance)
-      ask("RESUME INCOMING CALLS ON ALL PORTS?", () => act("/api/maintenance/off", "INCOMING CALLS RESUMED"));
+      ask("Resume incoming calls on all ports?", () => act("/api/maintenance/off", "INCOMING CALLS RESUMED"));
     else
-      ask("SEND NEW CALLERS THE MAINTENANCE SCREEN? CURRENT CALLS STAY ONLINE.",
+      ask("Show the maintenance screen to new callers on all ports? Current calls stay online.",
         () => act("/api/maintenance/on", "MAINTENANCE ON"));
   };
 
@@ -417,20 +427,19 @@
       }
       return;
     }
-    if (k === "F9") { if (!lastData || !lastData.blocklist.some((b) => b.kind === "timed")) { msg("NO TIMED BLOCKS", "err"); return; } ask("CLEAR ALL TIMED BLOCKS?", () => act("/api/unblock", "TIMED BLOCKS CLEARED")); return; }
+    if (k === "F9") { if (!lastData || !lastData.blocklist.some((b) => b.kind === "timed")) { msg("NO TIMED BLOCKS", "err"); return; } ask("Clear all timed blocks?", () => act("/api/unblock", "TIMED BLOCKS CLEARED")); return; }
     if (window.__TCPSER_SNAPSHOT__ && (k === "F10" || k === "F12")) return;
     if (k === "F10") { location.href = "/metrics"; return; }
-    if (k === "F12") { ask("EXIT AND SIGN OUT OF THIS CONSOLE?", exitConsole); }
+    if (k === "F12") { ask("Sign out of this console?", exitConsole); }
   }
-  document.querySelectorAll(".fkeys button").forEach((b) => { b.onclick = () => fkey(b.dataset.f); const t = b.textContent.split("="); b.textContent = ""; const k = document.createElement("b"); k.textContent = t[0] + "="; b.append(k, t[1] || ""); });
+  document.querySelectorAll(".fkeys button").forEach((b) => { b.onclick = () => fkey(b.dataset.f); const t = b.textContent.split("="); b.textContent = ""; const k = document.createElement("b"); k.textContent = t[0]; b.append(k, t[1] || ""); });
   document.addEventListener("keydown", (e) => {
     if (stopped || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
-    if (e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     if (pendingAsk !== null) { if (e.key === "y" || e.key === "Y") { e.preventDefault(); answer(true); } else if (e.key === "n" || e.key === "N" || e.key === "Escape") { e.preventDefault(); answer(false); } return; }
     if (e.key === "6") { e.preventDefault(); location.assign("/dashboard"); return; }
     if (PAGE_KEYS[e.key] || /^F(5|7|8|9|10|12)$/.test(e.key)) { e.preventDefault(); fkey(e.key); }
   });
   document.querySelectorAll(".opt[data-mode]").forEach((b) => b.onclick = () => { mode = b.dataset.mode; document.querySelectorAll(".opt[data-mode]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); if (lastData) renderTraffic(lastData); });
   $("pause").onclick = () => { paused = !paused; frozen = paused && lastData ? lastData.traffic : null; $("pause").setAttribute("aria-pressed", String(paused)); $("pause").textContent = paused ? "RELEASE" : "HOLD"; msg(paused ? "TRAFFIC FEED ON HOLD" : ""); if (lastData) renderTraffic(lastData); };
-  window.addEventListener("resize", () => { if (lastData && page === "status") renderCharts(lastData); });
 })();

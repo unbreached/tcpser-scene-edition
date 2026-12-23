@@ -9,14 +9,10 @@
     return node;
   };
   const span = (text, cls) => el("span", text, cls);
-  function svg(tag, attrs) {
-    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-    for (const [k,v] of Object.entries(attrs)) node.setAttribute(k, v);
-    return node;
-  }
   const pad = n => String(n).padStart(2, "0");
   const sum = a => a.reduce((x, y) => x + y, 0);
   const number = n => n.toLocaleString("en-US");
+  const countLabel = (n, term) => number(n) + " " + term + (n === 1 ? "" : "s");
   const seconds = s => pad(Math.floor(s / 3600)) + ":" + pad(Math.floor(s / 60) % 60) + ":" + pad(s % 60);
   const time = d => [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(":");
   function bytes(n) {
@@ -31,39 +27,8 @@
   const prefersStill = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let playing = !prefersStill, elapsed = 0, lastTick = performance.now();
 
-  // Original 5x7 pixel lettering for the station name. Each byte is one column.
-  const glyphs = {
-      A:"7e0909097e", B:"7f49494936", C:"3e41414122", D:"7f4141221c", E:"7f49494941",
-      F:"7f09090901", G:"3e4141497a", H:"7f0808087f", I:"41417f4141", J:"2040413f01",
-      K:"7f08142241", L:"7f40404040", M:"7f020c027f", N:"7f0408107f", O:"3e4141413e",
-      P:"7f09090906", Q:"3e4151215e", R:"7f09192946", S:"2649494932", T:"01017f0101",
-      U:"3f4040403f", V:"1f2040201f", W:"7f2018207f", X:"6314081463", Y:"0304780403",
-      Z:"6151494543", 0:"3e5149453e", 1:"00427f4000", 2:"6249515146", 3:"2241494936",
-      4:"1814127f10", 5:"2745454539", 6:"3e49494932", 7:"0109710503", 8:"3649494936",
-      9:"264949493e", " ":"0000000000", "-":"0808080808", ".":"0000606000", "/":"6010080403",
-      "'":"0000030000", "!":"00005f0000", "_":"4040404040", ":":"0036360000",
-      "%":"2313086462", "*":"14083e0814", "?":"0201510906", "+":"08083e0808"
-    };
+  const {glyphs, masthead, svg} = window.tcpserStation;
   const ambience = window.createAmbience({$, remember, seconds, glyphs, demo, prefersStill});
-  function masthead(name) {
-    const h = $("name");
-    h.title = name;
-    document.title = name + " · Dashboard";
-    const text = [...name.toUpperCase()];
-    if (!text.length || text.length > 32 || text.some(ch => !glyphs[ch])) { h.textContent = name; return; }
-    const width = text.length * 6 - 1;
-    const mark = svg("svg", {viewBox:"0 0 " + width + " 7", role:"img", "aria-label":name,
-      width, height:7, preserveAspectRatio:"xMinYMid meet"});
-    let path = "";
-    text.forEach((ch, index) => {
-      glyphs[ch].match(/../g).forEach((col, x) => {
-        for (let y = 0; y < 7; y++) if (parseInt(col,16) & (1 << y))
-          path += "M" + (index * 6 + x) + " " + y + "h1v1h-1z";
-      });
-    });
-    mark.append(svg("path", {d:path, fill:"currentColor"}));
-    h.replaceChildren(mark);
-  }
 
   // A shared time axis with separate scales for each traffic direction.
   function graph(id, values, other, label, colour = "yellow") {
@@ -223,11 +188,11 @@
     if (page === 0) {
       const peak = Math.max(...s.hour_calls);
       titles("Calls by hour","Last 24h","Recent calls","Newest first",
-        [span(sum(s.hour_calls) + " calls","warn"), span("Peak " + peak + "/h"), span(number(stats.total_connections) + " total")], ticks.map(hour));
+        [span(countLabel(sum(s.hour_calls), "call"),"warn"), span("Peak " + peak + "/h"), span(number(stats.total_connections) + " total")], ticks.map(hour));
       graph("graph", s.hour_calls, null, "Calls per hour for the last 24 hours");
       for (const h of d.history.slice(0,4)) {
         const answered = h.result === "CONNECTED";
-        rows.push(record(time(new Date(h.time)), answered ? "Connected" : h.result.replace("_"," "),
+        rows.push(record(time(new Date(h.time)), answered ? "Connected" : h.result[0] + h.result.slice(1).toLowerCase().replaceAll("_"," "),
           answered ? seconds(h.duration) : "—", answered ? "ok" : h.result === "BLOCKED" ? "bad" : "warn"));
       }
     } else if (page === 1) {
@@ -240,7 +205,7 @@
     } else if (page === 2) {
       const modes = new Set(d.lines.map(l => l.gate.mode));
       titles("Gate fails + drops","Last 24h","Access control","Totals",
-        [span(sum(s.hour_fail) + " events","bad"), span("Gate " + (modes.size > 1 ? "mixed" : d.gate.mode)), span(number(stats.dropped) + " dropped")], ticks.map(hour));
+        [span(countLabel(sum(s.hour_fail), "event"),"bad"), span("Gate " + (modes.size > 1 ? "mixed" : d.gate.mode)), span(number(stats.dropped) + " dropped")], ticks.map(hour));
       graph("graph", s.hour_fail, null, "Gate failures and dropped connections by hour", "red");
       rows.push(record("Gate passed", number(stats.gate_pass), null, "ok"), record("Gate failed", number(stats.gate_fail), null, "warn"),
         record("Blocklist", d.blocked_count),record("Allowlist", d.allowed_count));
@@ -251,7 +216,7 @@
       const events = d.lines.flatMap(l => l.timeline.map(e => ({...e, id:l.id})));
       events.sort((x,y) => Date.parse(y.time) - Date.parse(x.time));
       for (const e of events.slice(0,4))
-        rows.push(record(time(new Date(e.time)), d.lines.length === 1 ? e.state : "Ln " + pad(e.id), e.reason, states[e.state][1], "event"));
+        rows.push(record(time(new Date(e.time)), d.lines.length === 1 ? states[e.state][0] : "Ln " + pad(e.id), e.reason, states[e.state][1], "event"));
     } else {
       const activity = d.activity, days = activity.days.slice(-Number($("range").value));
       const today = days[days.length-1];
@@ -290,7 +255,10 @@
 
   function render(d) {
     $("dashboard").classList.remove("stale");
-    if (!snapshot || snapshot.name !== d.name) masthead(d.name);
+    if (!snapshot || snapshot.name !== d.name) {
+      masthead($("name"), d.name);
+      document.title = d.name + " · Dashboard";
+    }
     snapshot = d;
     received = Date.now();
     connected = true;
@@ -327,7 +295,7 @@
     clock();
   }
   function rotation() {
-    $("rotation").textContent = playing ? "Ⅱ Pause" : "▶ Play";
+    $("rotation").textContent = playing ? "Pause" : "Resume";
     $("rotation").setAttribute("aria-label", playing ? "Pause rotation" : "Resume rotation");
     $("progress").max = Number($("interval").value);
   }
@@ -348,7 +316,6 @@
     remember("days", $("range").value);
     elapsed = 0;
     if (snapshot) details(snapshot);
-    $("range").blur();
   };
   const interval = remember("interval");
   if (Array.from($("interval").options).some(o => o.value === interval)) $("interval").value = interval;
@@ -356,7 +323,6 @@
   $("interval").onchange = () => {
     elapsed = 0;
     remember("interval", $("interval").value);
-    $("interval").blur();
     rotation();
   };
   $("line-next").onclick = nextLines;
@@ -418,6 +384,7 @@
         e.target.matches("input, select, textarea")) return;
     if (e.key === "ArrowRight") rotate(page + 1);
     else if (e.key === "ArrowLeft") rotate(page - 1);
+    else if (e.key.toLowerCase() === "i") $("idle-preview").click();
     else if (e.code === "Space" && !e.target.closest("button, a")) pause();
     else if (e.key.toLowerCase() === "f" || (presenting && e.key === "Escape")) fullscreen();
     else return;
@@ -471,7 +438,7 @@
   setInterval(() => {
     const now = performance.now();
     ambience.tick();
-    if (playing && connected && !document.hidden && !$("preferences").open && !$("range").matches(":focus")) {
+    if (playing && connected && !document.hidden && !$("preferences").open && document.activeElement !== $("range")) {
       elapsed += (now - lastTick) / 1000;
       if (elapsed >= $("progress").max) { rotate(page + 1); nextLines(); }
     }

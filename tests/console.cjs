@@ -75,6 +75,9 @@ async function test(page, url, modem) {
     }
   }
 
+  await page.click('#tabs button[data-page="traffic"]');
+  await page.locator("#feed").focus();
+  assert.equal(await page.evaluate(() => document.activeElement.id), "feed");
   await page.click('#tabs button[data-page="status"]');
   await hangup.click();
   await page.click("#cancel");
@@ -173,6 +176,14 @@ async function main() {
       await sample.locator("#lines .line").first().waitFor();
       const panel = () => sample.locator("nav [aria-pressed=true]").textContent();
       assert.equal(await panel(), "Calls");
+      await sample.click("#idle-preview");
+      assert(await sample.isVisible("#attract"));
+      assert.equal(await sample.locator("#attract canvas").getAttribute("width"), "192");
+      await sample.keyboard.press("Escape");
+      assert.equal(await sample.evaluate(() => document.activeElement.id), "idle-preview");
+      await sample.keyboard.press("i");
+      assert(await sample.isVisible("#attract"));
+      await sample.keyboard.press("Escape");
       await sample.click("#settings");
       assert.equal(await sample.isChecked("#sound"), false);
       assert.equal(await sample.evaluate(() => window.tones), 0);
@@ -185,6 +196,7 @@ async function main() {
       assert.equal(await sample.isVisible("#attract"), false);
       assert.equal(await panel(), "Calls");
       await sample.selectOption("#interval", "10");
+      await sample.keyboard.press("Tab");
       await sample.clock.fastForward(11000);
       assert.equal(await panel(), "Callers");
       await sample.click("#rotation");
@@ -224,19 +236,22 @@ async function main() {
         assert.equal(await sample.locator("#graph g").count(), days);
       }
       assert.match(await sample.locator("#records").innerText(), /LINE USE TODAY/i);
-      for (const [width, height] of [[320,640],[390,844],[800,600],[1366,768],[1920,1080]]) {
+      for (const [width, height] of [[320,640],[390,844],[768,1024],[800,600],[834,1112],[1366,768],[1920,1080]]) {
         await sample.setViewportSize({width,height});
         for (const tab of await sample.locator("nav button").all()) {
           await tab.click();
           const fits = await sample.evaluate(() => {
             const doc = document.documentElement;
-            return doc.scrollWidth <= innerWidth && (innerWidth < 800 || doc.scrollHeight <= innerHeight)
+            return doc.scrollWidth <= innerWidth && (innerWidth < 760 || doc.scrollHeight <= innerHeight)
               && [...document.querySelectorAll(".panel, .record, .line, .legend, footer")].every(e =>
                 e.scrollWidth <= e.clientWidth+1 && e.scrollHeight <= e.clientHeight+1);
           });
           assert(fits, "Dashboard overflow at " + width + "px on " + await panel());
         }
       }
+      await sample.click("#idle-preview");
+      assert.equal(await sample.locator("#attract canvas").getAttribute("width"), "320");
+      await sample.keyboard.press("Escape");
       // Headless Chrome can decline native full screen. Both paths should
       // present the dashboard, hide idle controls and allow a keyboard exit.
       await sample.keyboard.press("f");

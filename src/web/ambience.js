@@ -48,10 +48,10 @@ window.createAmbience = function ({$, remember, seconds, glyphs, demo, prefersSt
     ctx.fillStyle = colour;
     ctx.fillRect(x,y,w,h);
   }
-  // 40 columns, 25 rows. Keep each letter on the same pixel grid as the art.
+  // Keep each letter on the same pixel grid as the art.
   function text(str, row, scale = 1, colour = white, x) {
-    const letters = Array.from(str.toUpperCase()).slice(0, Math.floor(40/scale));
-    if (x === undefined) x = 160 - letters.length*4*scale;
+    const letters = Array.from(str.toUpperCase()).slice(0, Math.floor(canvas.width/8/scale));
+    if (x === undefined) x = canvas.width/2 - letters.length*4*scale;
     letters.forEach((letter,i) => {
       const bitmap = glyphs[letter] || glyphs["?"];
       for (let col = 0; col < 5; col++) {
@@ -79,62 +79,94 @@ window.createAmbience = function ({$, remember, seconds, glyphs, demo, prefersSt
       if (glyph === "◣") for (let k=0;k<8;k++) rect(left,top+k,k+1,1,colours[1]);
     }));
   }
+  // Keep the 40 × 25 layout on a wall display. On a portrait screen,
+  // typeset the same artwork on 24 columns instead of shrinking the type.
+  const portrait = matchMedia("(max-aspect-ratio: 4/5)");
+  function stationName(row, colour, large) {
+    const name = snapshot.name.toUpperCase().trim();
+    const columns = canvas.width / 8;
+    const size = large && (name.length <= columns/2 ||
+      (portrait.matches && name.length <= columns && name.split(" ").every(w => w.length <= columns/2))) ? 2 : 1;
+    const limit = columns / size;
+    const lines = [];
+    let rest = name;
+    while (rest.length > limit) {
+      const split = rest.lastIndexOf(" ",limit);
+      const n = split > 0 ? split : limit;
+      lines.push(rest.slice(0,n));
+      rest = rest.slice(n).trimStart();
+    }
+    lines.push(rest);
+    const step = size + 1;
+    lines.forEach((line,i) => {
+      const y = row + (i-(lines.length-1)/2)*step;
+      if (large) text(line,y+.5,size,ink);
+      text(line,y,size,colour);
+    });
+  }
   function draw() {
+    const tall = portrait.matches;
+    const width = tall ? 192 : 320, height = tall ? 320 : 200;
+    if (canvas.width !== width) { canvas.width = width; canvas.height = height; }
     const elapsed = Date.now() - started;
     const frame = prefersStill ? 0 : Math.floor(elapsed/250);
     const scene = Math.floor(elapsed/4000) % 3;
     const a = snapshot.activity, today = a.days[a.days.length-1];
-    const location = snapshot.name.toUpperCase();
-    const size = location.length <= 20 ? 2 : 1;
-    rect(0,0,320,200,blue);
-    for (let i=0; i<32; i++) {
-      const x = (i*83+13)%316, y = 32 + (i*i*31+5)%126;
-      if (scene === 2 ? x>103 && x<215 : x>30 && x<285) continue;
-      const colour = colours[(i+frame)%6];
-      rect(x,y,1,1,colour);
-      if ((frame+i)%9===0) { rect(x-1,y,3,1,colour); rect(x,y-1,1,3,colour); }
-    }
+    rect(0,0,width,height,blue);
     text(demo ? "*** TCPSER DEMO ***" : "*** TCPSER ***",1,1,colours[0]);
-    for (const y of [23,172])
-      for (let i=0;i<40;i++) rect(i*8,y,8,3,colours[(Math.floor(i/4)+frame)%6]);
+    for (const y of [23,height-28])
+      for (let x=0;x<width;x+=8) rect(x,y,8,3,colours[(Math.floor(x/32)+frame)%6]);
     if (scene === 0) {
-      text("WELCOME TO",5,1,colours[1]);
-      text(location,8.5,size,ink);
-      text(location,8,size);
-      text("BULLETIN BOARD SYSTEM",12,1,colours[3]);
-      text("TCP " + snapshot.listen_port + "   /   " + snapshot.lines[0].speed + " BAUD",16,1,colours[1]);
+      text("WELCOME TO",tall ? 8 : 5,1,colours[1]);
+      stationName(tall ? 15 : 8,white,true);
+      text("BULLETIN BOARD SYSTEM",tall ? 22 : 12,1,colours[3]);
+      const port = "TCP " + snapshot.listen_port, speed = snapshot.lines[0].speed + " BAUD";
+      if (tall) {
+        text(port,28,1,colours[1]);
+        text(speed,30,1,colours[1]);
+      } else text(port + "   /   " + speed,16,1,colours[1]);
     } else if (scene === 1) {
-      text("BBS RECORDS",5,2,colours[3]);
+      text("BBS RECORDS",tall ? 6 : 5,2,colours[3]);
       const rows = [["ANSWERED TODAY", today.answered], ["BUSY TODAY", today.busy],
-        ["PEAK IN 24H", a.peak_24h], ["LONGEST CALL", seconds(a.longest_s)]];
+        ["PEAK IN 24H", a.peak_24h], ["LONGEST CALL", a.last ? seconds(a.longest_s) : "-"]];
       rows.forEach(([label,value],i) => {
-        text(label,10+i*2,1,colours[1],40);
-        text(String(value).padStart(8),10+i*2,1,white,216);
+        if (tall) {
+          text(label,11+i*6,1,colours[1]);
+          text(String(value),13+i*6,2);
+        } else {
+          text(label,10+i*2,1,colours[1],40);
+          text(String(value).padStart(8),10+i*2,1,white,216);
+        }
       });
     } else {
-      disk(112,35,frame);
-      text(location,18,1,colours[3]);
+      disk(width/2-48,tall ? 64 : 35,frame);
+      stationName(tall ? 27 : 18,colours[3],tall);
     }
-    const message = preview ? "PREVIEW - PRESS A KEY TO RETURN" : "READY. WAITING FOR A CALLER";
-    text(message,23,1,colours[2]);
-    if (!preview && frame%4 < 2) rect(276,184,6,7,colours[2]);
+    const message = preview ? "TAP OR PRESS A KEY" : tall ? "WAITING FOR A CALLER" : "READY. WAITING FOR A CALLER";
+    text(message,height/8-2,1,colours[2]);
+    if (!preview && frame%4 < 2) rect(width/2+message.length*4+4,height-16,6,7,colours[2]);
   }
 
+  let returnTo;
   function wake() {
     idleSince = Date.now();
+    if (overlay.hidden) return;
     preview = false;
     overlay.hidden = true;
     $("dashboard").inert = false;
+    if (returnTo?.isConnected) returnTo.focus({preventScroll:true});
   }
   function idle(d) {
     return !d.maintenance && d.lines.length && d.lines.every(l => l.state === "idle" && l.link === "attached");
   }
   function show(manual) {
     if (!snapshot?.lines.length || !ctx) return;
+    returnTo = document.activeElement;
     started = Date.now();
     preview = manual;
     overlay.hidden = false;
     $("dashboard").inert = true;
+    overlay.focus({preventScroll:true});
     draw();
   }
   const saved = remember("delay");
@@ -144,6 +176,7 @@ window.createAmbience = function ({$, remember, seconds, glyphs, demo, prefersSt
   delay.onchange = () => remember("delay", delay.value);
   $("settings").onclick = () => panel.showModal();
   $("preview").onclick = () => { panel.close(); show(true); };
+  $("idle-preview").onclick = () => show(true);
   document.addEventListener("keydown", e => {
     if (!overlay.hidden) e.preventDefault();
     wake();
@@ -153,6 +186,7 @@ window.createAmbience = function ({$, remember, seconds, glyphs, demo, prefersSt
     update(d) {
       const old = snapshot;
       snapshot = d;
+      $("preview").disabled = $("idle-preview").disabled = !ctx || !d.lines.length;
       if (old) {
         for (const l of d.lines) {
           const prev = old.lines.find(p => p.id === l.id);
@@ -177,6 +211,7 @@ window.createAmbience = function ({$, remember, seconds, glyphs, demo, prefersSt
     },
     reset() {
       snapshot = null;
+      $("preview").disabled = $("idle-preview").disabled = true;
       if (panel.open) panel.close();
       wake();
     }

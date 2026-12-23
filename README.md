@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/web-dashboard.png" alt="tcpser web dashboard: live statistics, connection history and live traffic" width="900">
+  <img src="docs/img/web-dashboard.png" alt="TCPSER demo showing one active call, modem signals, traffic and recent events" width="900">
 </p>
 
 <p align="center"><sub>GENESiS-PROJECT // built for the FRoZEN FLoPPY BBS · modded by David Jacoby (david@unbreached.se) · original tcpser by Jim Brain</sub></p>
@@ -214,7 +214,7 @@ Destructive hotkeys ask `y/N`.
 
 **Web (`-H port`)** — works without `-M`. A 5250-style terminal console: a
 fixed-column line list (carrier, caller, duration, bytes, DCD/DTR), activity
-charts drawn in block characters (calls and gate failures per hour for 24 h,
+charts drawn with terminal-style blocks (calls and gate failures per hour for 24 h,
 bytes in and out per minute for 60 min), totals, recent callers, a live
 traffic feed with PETSCII / ASCII / hex views, the blocklist and system
 events, updated every 2 s over Server-Sent Events. Use keys 1–5 for Status
@@ -277,9 +277,10 @@ security, line events and daily records. Multiple modems appear in groups of up 
 - **Daily** compares answered calls with busy attempts for the last 7, 30 or
   90 days. See today's line use, the longest call, the busiest date and
   the peak over 24 hours. Use `--stats FILE` to keep records across restarts.
-- **Display** opens the idle screen and sound settings. Choose **Preview
-  idle screen** for a tour of the station name, records and pixel artwork.
-  The display returns to live data when a call arrives. Sound is opt-in.
+- Select **Idle screen** or press **I** to preview the station name, records
+  and pixel artwork. Move the pointer, tap or press a key to return.
+  **Display** sets the idle delay and enables optional modem sounds.
+  A new call automatically brings back the dashboard.
 - In the console, **F6 Security → Pause calls** sends new callers a
   maintenance screen while current calls continue. See the [setup and
   counting rules](docs/RELEASE-1.6.1.md).
@@ -314,13 +315,13 @@ unique and returning IPs, average and longest sessions, and starts by hour
 on the server. An address can represent multiple people.
 
 <p align="center">
-  <img src="docs/img/web-monitor.png" alt="Line monitor with PETSCII BBS output and call timeline" width="900">
+  <img src="docs/img/web-monitor-1.6.1.png" alt="Line monitor with PETSCII BBS output and call timeline" width="900">
 </p>
 <p align="center">
-  <img src="docs/img/web-traffic.png" alt="web console, Traffic screen: live PETSCII traffic feed" width="900">
+  <img src="docs/img/web-traffic-1.6.1.png" alt="PETSCII traffic between the demo BBS and its caller" width="900">
 </p>
 <p align="center">
-  <img src="docs/img/web-dashboard-mobile.png" alt="the web console on a phone" width="300">
+  <img src="docs/img/web-dashboard-mobile-1.6.1.png" alt="The console on a phone, with the current call above the activity charts" width="300">
 </p>
 
 ---

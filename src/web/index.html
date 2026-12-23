@@ -5,73 +5,80 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>tcpser console</title>
-<link rel="icon" href="data:,">
-<link rel="stylesheet" href="/style.css?v=161">
+<link rel="icon" href="/floppy.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/station.css?v=161b">
+<link rel="stylesheet" href="/style.css?v=161b">
 </head>
 <body>
 <div class="crt" id="crt">
-<section class="scr locked" id="locked" aria-labelledby="sign-title" hidden>
-  <h1 class="scrt" id="sign-title"><span class="hi">TCPSER</span> CONSOLE SIGN-ON</h1>
-  <p>Enter the dashboard token for <strong id="sign-host"></strong>.</p>
-  <form class="entry" id="login" method="post">
-    <label class="lbl" for="token">TOKEN</label>
+<section class="login-panel" id="locked" aria-labelledby="sign-title" hidden>
+  <img class="floppy" src="/floppy.svg" alt="" width="48" height="48">
+  <h1 id="sign-title">TCPSER console</h1>
+  <p>Enter the console token for <strong id="sign-host"></strong>.</p>
+  <form id="login" method="post">
+    <label class="lbl" for="token">Console token</label>
     <input id="token" type="password" required autocomplete="current-password" spellcheck="false" aria-describedby="login-note">
-    <button class="act ok" type="submit">Sign in</button>
+    <button type="submit">Sign in</button>
   </form>
-  <p class="note" id="login-note" role="status">The console uses a session cookie. F12 signs you out.</p>
+  <p class="note" id="login-note" role="status">Press F12 to sign out of the console.</p>
 </section>
 <main id="console">
 <!-- 5250-style system line: system · title · date/time -->
 <header class="sysline">
-  <span class="sys" id="sysname">TCPSER</span>
-  <span class="ttl" id="bbs-name">TCPSER CONSOLE</span>
-  <span class="clk num" id="clock">--/--/-- --:--:--</span>
+  <img class="floppy" src="/floppy.svg" alt="" width="48" height="48">
+  <div class="brand">
+    <h1 id="bbs-name">TCPSER</h1>
+    <div class="identity"><strong id="sysname">Console</strong><span id="live-text" role="status">Connecting</span>
+      <span id="paused" class="warn" hidden>Maintenance</span>
+    </div>
+  </div>
+  <div class="clock"><time id="clock">--:--:--</time><span id="date"></span></div>
 </header>
 <!-- screens, selected with function keys (or 1-5) like a terminal menu -->
 <nav class="tabs" id="tabs" aria-label="Screens">
-  <button type="button" data-page="status" data-key="F2"><b>F2</b>=Status</button>
-  <button type="button" data-page="callers" data-key="F3"><b>F3</b>=Callers</button>
-  <button type="button" data-page="traffic" data-key="F4"><b>F4</b>=Traffic</button>
-  <button type="button" data-page="security" data-key="F6"><b>F6</b>=Security</button>
-  <button type="button" data-page="monitor" data-key="5"><b>5</b>=Monitor</button>
-  <a class="dashboard-link" href="/dashboard" aria-keyshortcuts="6"><b>6</b>=Dashboard</a>
-  <span class="link dim">LINK <span id="live-text">connecting</span></span>
+  <button type="button" data-page="status" data-key="F2"><b>F2</b>Status</button>
+  <button type="button" data-page="callers" data-key="F3"><b>F3</b>Callers</button>
+  <button type="button" data-page="traffic" data-key="F4"><b>F4</b>Traffic</button>
+  <button type="button" data-page="security" data-key="F6"><b>F6</b>Security</button>
+  <button type="button" data-page="monitor" data-key="5"><b>5</b>Monitor</button>
+  <a class="dashboard-link" href="/dashboard" aria-keyshortcuts="6"><b>6</b>Dashboard</a>
 </nav>
-<div class="rule" aria-hidden="true"></div>
 
 <!-- ===================== F2 STATUS ===================== -->
 <div class="page" data-page="status">
-<section class="scr" aria-labelledby="t-lines" data-c="tur">
-  <h2 class="scrt" id="t-lines"><span class="hi">LINES</span><span id="line-count" class="dim"></span></h2>
+<section class="scr" aria-labelledby="t-lines">
+  <h2 class="scrt" id="t-lines"><span class="hi">Modem lines</span><span id="line-count" class="dim"></span></h2>
   <div class="cols"><div class="rec hdr line" aria-hidden="true">
-    <span>LN</span><span>DEVICE</span><span>BAUD</span><span>STATE</span><span>PEER</span><span>DURATION</span><span>IN</span><span>OUT</span><span>DCD</span><span>DTR</span>
+    <span>LINE</span><span>DEVICE</span><span>BAUD</span><span>STATE</span><span>PEER</span><span>DURATION</span><span>IN</span><span>OUT</span><span>DCD</span><span>DTR</span>
   </div>
-  <div id="lines"></div></div>
+  <div id="lines"><span class="dim">Reading modem status…</span></div></div>
 </section>
 
-<section class="scr" aria-labelledby="t-act" data-c="yel">
-  <h2 class="scrt" id="t-act"><span class="hi">ACTIVITY</span> <span class="dim" id="act-sub"></span></h2>
+<section class="scr" aria-labelledby="t-act">
+  <h2 class="scrt" id="t-act"><span class="hi">Activity</span> <span class="dim" id="act-sub"></span></h2>
   <div class="charts">
     <div class="chart">
-      <div class="chl"><span class="lbl">CALLS 24H</span> <span class="dim num" id="calls-sum"></span></div>
-      <pre class="bars calls" id="ch-calls" aria-label="calls per hour, last 24 hours"></pre>
-      <pre class="axis" id="ax-hours" aria-hidden="true"></pre>
-      <div class="chl"><span class="lbl">GATE FAIL + DROPS</span> <span class="dim num" id="fail-sum"></span></div>
-      <pre class="bars bad" id="ch-fail" aria-label="gate failures and drops per hour"></pre>
+      <div class="chl"><h3>Calls <small>24h</small></h3><span class="num" id="calls-sum"></span></div>
+      <div class="bars calls" id="ch-calls" role="img"></div>
+      <div class="axis" id="ax-hours" aria-hidden="true"></div>
     </div>
     <div class="chart">
-      <div class="chl"><span class="lbl">TRAFFIC</span> <span class="dim num sum" id="traf-sum"></span></div>
-      <pre class="bars inb" id="ch-in" aria-label="bytes from callers per minute"></pre>
-      <pre class="bars out" id="ch-out" aria-label="bytes to callers per minute"></pre>
-      <pre class="axis" id="ax-min" aria-hidden="true"></pre>
-      <div class="legend"><span class="sw in">▮</span> CALLER→BBS <span class="sw outsw">▮</span> BBS→CALLER</div>
+      <div class="chl"><h3>Gate fails &amp; drops</h3><span class="num" id="fail-sum"></span></div>
+      <div class="bars bad" id="ch-fail" role="img"></div>
+      <div class="axis" id="ax-fails" aria-hidden="true"></div>
+    </div>
+    <div class="chart">
+      <div class="chl"><h3>Traffic <small>60m</small></h3><span class="num" id="traf-sum"></span></div>
+      <div class="bars inb" id="ch-in" role="img"></div>
+      <div class="bars out" id="ch-out" role="img"></div>
+      <div class="axis" id="ax-min" aria-hidden="true"><span>−60m</span><span>−45m</span><span>−30m</span><span>−15m</span><span>Now</span></div>
     </div>
   </div>
 </section>
 
 <div class="two">
-  <section class="scr" aria-labelledby="t-tot" data-c="grn">
-    <h2 class="scrt" id="t-tot"><span class="hi">TOTALS</span></h2>
+  <section class="scr" aria-labelledby="t-tot">
+    <h2 class="scrt" id="t-tot"><span class="hi">System totals</span></h2>
     <dl class="kv">
       <dt>CALLS</dt><dd class="num" id="c-conn">-</dd>
       <dt>GATE PASS</dt><dd class="num ok" id="c-pass">-</dd>
@@ -80,47 +87,48 @@
       <dt>BYTES IN</dt><dd class="num in" id="c-in">-</dd>
       <dt>BYTES OUT</dt><dd class="num out" id="c-out">-</dd>
       <dt>UPTIME</dt><dd class="num" id="uptime">-</dd>
-      <dt>GATE</dt><dd id="gate">-</dd>
+      <dt>Gate</dt><dd id="gate" aria-describedby="gate-detail">-</dd>
       <dt>LISTEN</dt><dd class="num key" id="listen">-</dd>
       <dt>BLOCKED</dt><dd class="num" id="c-blocked">-</dd>
     </dl>
+    <div id="gate-detail"></div>
   </section>
-  <section class="scr" aria-labelledby="t-evt0" data-c="pnk">
-    <h2 class="scrt" id="t-evt0"><span class="hi">LATEST EVENTS</span></h2>
+  <section class="scr" aria-labelledby="t-evt0">
+    <h2 class="scrt" id="t-evt0"><span class="hi">Latest events</span></h2>
     <ul class="list" id="events-short"></ul>
-    <p class="empty" id="events-short-empty">NOTHING YET</p>
+    <p class="empty" id="events-short-empty">No events yet</p>
   </section>
 </div>
 </div>
 
 <!-- ===================== F3 CALLERS ===================== -->
 <div class="page" data-page="callers" hidden>
-<section class="scr" aria-labelledby="t-sessions" id="sessions" data-c="yel">
-  <h2 class="scrt" id="t-sessions"><span class="hi">INBOUND SESSIONS</span></h2>
+<section class="scr" aria-labelledby="t-sessions" id="sessions">
+  <h2 class="scrt" id="t-sessions"><span class="hi">Inbound sessions</span></h2>
   <div class="visits">
     <dl id="visit-summary"></dl>
     <div>
       <div class="dim" id="peak"></div>
-      <pre class="bars calls" id="by-hour" aria-label="Session starts by server hour"></pre>
-      <pre class="axis">00    06    12    18  23</pre>
+      <div class="bars calls" id="by-hour" role="img"></div>
+      <div class="axis" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div>
     </div>
   </div>
   <div class="dim" id="visit-note"></div>
 </section>
-<section class="scr tall" aria-labelledby="t-call" data-c="tur">
-  <h2 class="scrt" id="t-call"><span class="hi">RECENT CALLERS</span> <span class="dim">NEWEST FIRST</span></h2>
+<section class="scr tall" aria-labelledby="t-call">
+  <h2 class="scrt" id="t-call"><span class="hi">Recent callers</span> <span class="dim">Newest first</span></h2>
   <div class="cols"><div class="rec hdr caller" aria-hidden="true">
     <span>TIME</span><span>DATE</span><span>CALLER</span><span>RESULT</span><span>DURATION</span><span>IN</span><span>OUT</span><span>ALLOWLIST</span>
   </div>
   <div id="callers"></div>
-  <p class="empty" id="callers-empty">NO CALLS YET</p></div>
+  <p class="empty" id="callers-empty">No calls yet</p></div>
 </section>
 </div>
 
 <!-- ===================== F4 TRAFFIC ===================== -->
 <div class="page" data-page="traffic" hidden>
-<section class="scr tall" aria-labelledby="t-traf" data-c="pnk">
-  <h2 class="scrt" id="t-traf"><span class="hi">LIVE TRAFFIC</span></h2>
+<section class="scr tall" aria-labelledby="t-traf">
+  <h2 class="scrt" id="t-traf"><span class="hi">Live traffic</span></h2>
     <div class="opts" role="group" aria-label="traffic view">
       <button class="opt on" data-mode="petscii" type="button" aria-pressed="true">PETSCII</button>
       <button class="opt" data-mode="ascii" type="button" aria-pressed="false">ASCII</button>
@@ -128,39 +136,39 @@
       <button class="opt" id="pause" type="button" aria-pressed="false">HOLD</button>
     </div>
   <p class="note" id="traffic-note" hidden>Only byte counts are shown. To preview content, use --web-traffic with a token on loopback. BBS logins may be visible.</p>
-  <ol class="feed" id="feed"></ol>
-  <p class="empty" id="feed-empty">NO TRAFFIC YET</p>
+  <ol class="feed" id="feed" aria-label="Traffic log" tabindex="0"></ol>
+  <p class="empty" id="feed-empty">No traffic yet</p>
 </section>
 </div>
 
 <!-- ===================== F6 SECURITY ===================== -->
 <div class="page" data-page="security" hidden>
 <div class="two">
-  <section class="scr" aria-labelledby="t-blk" data-c="red">
-    <h2 class="scrt" id="t-blk"><span class="hi">BLOCKLIST</span> <span class="dim num" id="block-count"></span></h2>
-    <ul class="list tall" id="blocklist"></ul>
-    <p class="empty" id="block-empty">NOTHING BLOCKED</p>
+  <section class="scr" aria-labelledby="t-blk">
+    <h2 class="scrt" id="t-blk"><span class="hi">Blocklist</span> <span class="dim num" id="block-count"></span></h2>
+    <ul class="list tall" id="blocklist" aria-label="Blocked addresses" tabindex="0"></ul>
+    <p class="empty" id="block-empty">No blocked addresses</p>
   </section>
-  <section class="scr" aria-labelledby="t-evt" data-c="pnk">
-    <h2 class="scrt" id="t-evt"><span class="hi">EVENTS</span></h2>
-    <ul class="list tall" id="events"></ul>
-    <p class="empty" id="events-empty">NOTHING YET</p>
+  <section class="scr" aria-labelledby="t-evt">
+    <h2 class="scrt" id="t-evt"><span class="hi">Events</span></h2>
+    <ul class="list tall" id="events" aria-label="System events" tabindex="0"></ul>
+    <p class="empty" id="events-empty">No events yet</p>
   </section>
 </div>
 <div class="two">
-  <section class="scr" aria-labelledby="t-allow" data-c="grn">
-    <h2 class="scrt" id="t-allow"><span class="hi">ALLOWLIST</span> <span class="dim num" id="allow-count"></span></h2>
+  <section class="scr" aria-labelledby="t-allow">
+    <h2 class="scrt" id="t-allow"><span class="hi">Allowlist</span> <span class="dim num" id="allow-count"></span></h2>
     <form class="entry" id="allow-form" autocomplete="off">
       <label class="lbl" for="allow-ip">ALLOW IP</label>
       <input id="allow-ip" name="ip" type="text" inputmode="decimal" maxlength="15" placeholder="___.___.___.___" spellcheck="false" aria-describedby="t-allow">
-      <button type="submit" class="act ok">ENTER=ADD</button>
+      <button type="submit" class="act ok">Add</button>
     </form>
-    <ul class="list" id="allowlist"></ul>
-    <p class="empty" id="allow-empty">NOBODY ALLOWED YET</p>
-    <p class="note">AN ALLOWED ADDRESS IS NEVER BLOCKED OR RATE LIMITED. IT STILL PASSES THE GATE.</p>
+    <ul class="list" id="allowlist" aria-label="Allowed addresses" tabindex="0"></ul>
+    <p class="empty" id="allow-empty">No allowed addresses</p>
+    <p class="note">Allowed addresses skip blocks and rate limits. The gate still applies.</p>
   </section>
-  <section class="scr" aria-labelledby="t-gate" data-c="yel">
-    <h2 class="scrt" id="t-gate"><span class="hi">GATE</span></h2>
+  <section class="scr" aria-labelledby="t-gate">
+    <h2 class="scrt" id="t-gate"><span class="hi">Gate</span></h2>
     <div class="entry">
       <span class="lbl" id="incoming">INCOMING CALLS</span>
       <button type="button" class="act" id="maintenance" hidden>PAUSE CALLS</button>
@@ -187,16 +195,16 @@
     <span class="dim" id="monitor-policy"></span>
   </div>
   <div class="monitor-grid">
-    <section class="scr" aria-labelledby="t-screen" data-c="tur">
-      <h2 class="scrt" id="t-screen"><span class="hi">BBS OUTPUT</span><span class="dim">PETSCII 40 × 25</span></h2>
+    <section class="scr" aria-labelledby="t-screen">
+      <h2 class="scrt" id="t-screen"><span class="hi">BBS output</span><span class="dim">PETSCII 40 × 25</span></h2>
       <div id="screen-holder">
         <canvas id="screen" width="640" height="400" role="img" aria-label="BBS screen" hidden></canvas>
         <p id="screen-state" role="status"></p>
       </div>
       <div class="legend" id="screen-caption"></div>
     </section>
-    <section class="scr" aria-labelledby="t-timeline" data-c="yel">
-      <h2 class="scrt" id="t-timeline"><span class="hi">CONNECTION TIMELINE</span></h2>
+    <section class="scr" aria-labelledby="t-timeline">
+      <h2 class="scrt" id="t-timeline"><span class="hi">Connection timeline</span></h2>
       <div class="timing"><span id="latency"></span><span id="elapsed"></span></div>
       <ol class="timeline" id="timeline"></ol>
       <div class="dim" id="timeline-note"></div>
@@ -207,13 +215,12 @@
 <dialog id="confirm" aria-labelledby="question">
   <p id="question"></p>
   <div class="actions">
-    <button id="cancel" class="opt" type="button" autofocus>N=Cancel</button>
-    <button id="accept" class="act" type="button">Y=Confirm</button>
+    <button id="cancel" class="opt" type="button" autofocus>Cancel (N)</button>
+    <button id="accept" class="act" type="button">Confirm (Y)</button>
   </div>
 </dialog>
 
 <!-- message line + function keys, bottom of the 5250 screen -->
-<div class="rule" aria-hidden="true"></div>
 <div class="msgline" id="msg" role="status" aria-live="polite"></div>
 <footer class="fkeys" id="fkeys">
   <button type="button" data-f="F5">F5=Refresh</button>
@@ -226,9 +233,10 @@
 </footer>
 </main>
 </div>
-<script src="/login.js?v=161"></script>
-<script src="/demo.js?v=161"></script>
-<script src="/monitor.js?v=161"></script>
-<script src="/app.js?v=161"></script>
+<script src="/station.js?v=161b"></script>
+<script src="/login.js?v=161b"></script>
+<script src="/demo.js?v=161b"></script>
+<script src="/monitor.js?v=161b"></script>
+<script src="/app.js?v=161b"></script>
 </body>
 </html>

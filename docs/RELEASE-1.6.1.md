@@ -10,12 +10,19 @@ current panels while the numbers continue to update.
 
 ![Daily activity and station records](img/web-daily.png)
 
-Choose **Display** (the sliders icon on smaller screens) and **Preview idle
-screen** to see a 12-second loop. The idle screen uses your `--name`,
+Choose **Idle screen** or press **I** to preview the 12-second loop.
+On a phone, the button sits below the station name. **Display** opens the
+idle delay and sound controls. The idle screen uses your `--name`,
 the listening port and the modem speed. It rotates between the station name,
 records and pixel art. It never uses the contents of a caller's screen.
 
-![Demo station idle artwork](img/web-idle.png)
+The artwork uses 40 columns and 25 rows in landscape. On a tall phone
+screen it switches to 24 columns and 40 rows to keep the type legible.
+
+<p>
+  <img src="img/web-idle.png" alt="The demo station's floppy disk in the landscape preview" width="70%">
+  <img src="img/web-idle-portrait.png" alt="Portrait preview with the station name, port and modem speed" width="18%">
+</p>
 
 - The idle screen starts after 30 seconds with all modems attached and idle,
   or after 3 seconds in the demo. You can change the delay or turn it off.

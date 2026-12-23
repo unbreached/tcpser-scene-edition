@@ -1,0 +1,96 @@
+/* Shared by the operator console and the unattended display. The screen
+   inks keep their meaning on both surfaces and on the F7 phosphors. */
+:root {
+  --bg: #101515;
+  --panel: #192020;
+  --ink: #f3f1e4;
+  --dim: #acb9b6;
+  --rule: #364341;
+  --key: #70817f;
+  --green: #84e4ac;
+  --cyan: #6fdbdf;
+  --pink: #f9a0b2;
+  --yellow: #ffd07b;
+  --red: #ff9986;
+  --font: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
+  color-scheme: dark;
+  color: var(--ink);
+  background: var(--bg);
+  font: 15px/1.45 var(--font);
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body, h1, h2, h3, dl, dd, ul, ol { margin: 0; }
+a, button, input, select {
+  font: inherit; color: inherit; text-decoration: none; background: transparent;
+  border: none; padding: 0; border-radius: 0;
+}
+button, a, select { cursor: pointer; min-height: 2.5em; }
+button:disabled { cursor: default; color: var(--dim); }
+select { background: var(--panel); padding: .3em .6em; border: 1px solid var(--key); }
+button:not(:disabled):hover, a:hover, select:hover { background: var(--rule); color: var(--ink); }
+:focus-visible { outline: 2px solid var(--yellow); outline-offset: 3px; }
+::selection { color: var(--bg); background: var(--cyan); }
+.dim { color: var(--dim); }
+.in { color: var(--cyan); }
+.out { color: var(--pink); }
+.ok { color: var(--green); }
+.warn { color: var(--yellow); }
+.bad { color: var(--red); }
+header { display: flex; align-items: center; gap: 1.15em; }
+.floppy { width: 3.6em; height: auto; }
+.brand { min-width: 0; flex: 1; }
+.brand h1 {
+  font-size: 1.9em; line-height: 1; overflow: hidden; white-space: nowrap;
+  text-overflow: ellipsis; height: 1em;
+}
+.brand h1:not(:has(svg)) {
+  height: auto; font-size: 1.4em; line-height: 1.2; white-space: normal; overflow-wrap: anywhere;
+}
+.brand svg { display: block; width: auto; height: .87em; max-width: 100%; }
+.identity {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: .1em 1.25em; margin-top: .48em;
+  color: var(--dim); font-size: .88em;
+}
+.identity strong {
+  display: inline-flex; gap: .56em; align-items: center; color: var(--yellow);
+  letter-spacing: .07em; text-transform: uppercase;
+}
+.identity strong::before { content: ""; background: currentColor; width: .74em; height: .52em; }
+.clock { text-align: right; }
+.clock time { display: block; font-size: 1.82em; line-height: 1; letter-spacing: -.035em; }
+.clock span { display: block; color: var(--dim); font-size: .88em; margin-top: .48em; }
+.axis { display: flex; justify-content: space-between; font-size: .84em; color: var(--dim); padding-top: .55em; }
+dialog { background: var(--panel); color: var(--ink); width: min(94vw, 32em); padding: 1.7em; border: 1px solid var(--key); }
+dialog::backdrop { background: #070a0ae0; }
+dialog button { min-height: 44px; }
+.login-panel { width: min(88vw, 28rem); margin: clamp(2rem,14vh,9rem) auto; }
+.login-panel h1 { font-size: 1.65rem; margin: 1rem 0 1.4rem; }
+.login-panel p { margin-block: 1.3rem; overflow-wrap: anywhere; }
+.login-panel #login { display: grid; gap: .75rem; }
+.login-panel input { border: 1px solid var(--key); padding: .7rem; width: 100%; min-width: 0; background: var(--panel); font-size: max(1rem,16px); }
+.login-panel button { background: var(--yellow); font-weight: bold; color: var(--bg); min-height: 46px; }
+.login-panel button:not(:disabled):hover { background: var(--ink); color: var(--bg); }
+#login-note { color: var(--dim); }
+@media (max-width: 700px) {
+  header { gap: .75em; }
+  .floppy { width: 2.95em; }
+  .brand h1 { font-size: 1.5em; }
+  .brand h1:not(:has(svg)) { font-size: 1.12em; }
+  .clock time { font-size: 1.25em; }
+  .clock span { display: none; }
+  .identity { gap: .1em .72em; font-size: .85em; }
+  button, a, select { min-height: 44px; }
+}
+@media (max-width: 400px) {
+  .floppy { width: 2.6em; }
+  header { gap: .65em; }
+  .clock time { font-size: 1.1em; }
+  .brand h1 { font-size: 1.23em; }
+  .identity { font-size: .82em; }
+}
+@media (forced-colors: active) {
+  button, select, input { border: 1px solid ButtonText; }
+  button[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -3px; }
+}
