@@ -67,6 +67,10 @@ incoming callers on all ports get a short maintenance message. Existing
 calls continue. Choose **Resume calls** to reopen the board. The dashboard
 shows maintenance status and has no controls for changing it.
 
+In the terminal dashboard (`-M`) press **M** and confirm with **Y** to
+pause calls, and the same again to resume. The session banner reads PAUSED
+while no call is up.
+
 To customize the message, point to a readable text or PETSCII file. For
 example, place these settings before the first `[line]` in your config.
 

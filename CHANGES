@@ -509,5 +509,6 @@
   MODEM     F6 Security pauses or resumes incoming calls on all ports.
             --maintenance starts paused. --maintenance-file sets a custom
             caller screen. Existing calls stay connected.
+            The terminal dashboard (-M) does the same with the M key.
   TEST      33 integration tests plus calendar, browser and install checks.
             See docs/RELEASE-1.6.1.md for setup and counting rules.

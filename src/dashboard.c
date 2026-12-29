@@ -32,6 +32,7 @@
 #include "modem_core.h"
 #include "bridge.h"
 #include "util.h"
+#include "init.h"
 
 dashboard_state_t g_dash;
 static pthread_mutex_t dash_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -537,7 +538,10 @@ static void draw_session(int top, int left, int h, int w) {
   int pending = target_line();
   const dash_line_t *waiting = !on && pending >= 0 && g_dash.lines[pending].phase != DASH_IDLE ?
                                &g_dash.lines[pending] : NULL;
-  const char *word = on ? "ONLINE" : waiting ? line_label(waiting) : "STANDBY";
+  /* maintenance: nobody new gets in, so say so instead of STANDBY (a call
+   * that was already up keeps its ONLINE banner until it ends) */
+  const char *word = on ? "ONLINE" : maintenance_enabled() ? "PAUSED" : waiting ? line_label(waiting) : "STANDBY";
+  if(!on && maintenance_enabled()) waiting = NULL;
   int bw = big_width(word), inner = w - 4;
   int brow = top + 1 + (h - 2 - 4) / 2;                 /* banner (3 rows) + info row, centred */
   if(!waiting && bw <= inner) big_text(brow, left + 2 + (inner - bw) / 2, on ? TC_ACCENT : TC_INFO, word);
@@ -836,6 +840,8 @@ static void draw_help_page(int top, int h) {
     "A  ALLOW THE CALLER (OR THE LATEST ONE): NEVER BLOCKED OR RATE LIMITED",
     "G  GRAPHS PAGE: THROUGHPUT, TRAFFIC PER MINUTE, CALLS, TOP SOURCES",
     "B  BLOCKLIST + ALLOWLIST PAGE   U  CLEAR TIMED BLOCKS (ASKS Y/N)",
+    "M  MAINTENANCE ON / OFF (ASKS Y/N): NEW CALLERS GET THE MAINTENANCE",
+    "   SCREEN AND NEVER REACH THE BBS; A CALL IN PROGRESS STAYS ONLINE",
     "P  PALETTE COLOR / GREEN / AMBER / WHITE",
     "S  BACK TO THE MAIN SCREEN / REPAINT",
     "Q  QUIT TCPSER (ASKS Y/N): HANGS UP CALLERS, SAVES STATS",
@@ -1542,6 +1548,9 @@ void dashboard_check_keyboard(void) {
                       if(rc == 0) { set_msg("%s REMOVED FROM THE ALLOWLIST", g_confirm_ip); note_locked("%s removed from the allowlist", g_confirm_ip); }
                       else set_msg(rc == 1 ? "%s WAS NOT LISTED" : "CANNOT WRITE THE ALLOWLIST FILE", g_confirm_ip);
                       break; }
+          case 'm': { int now = !maintenance_enabled(); maintenance_set(now);
+                      set_msg(now ? "MAINTENANCE ON: NEW CALLERS GET THE MAINTENANCE SCREEN" : "MAINTENANCE OFF: CALLS ARE COMING THROUGH AGAIN");
+                      note_locked("maintenance %s from the terminal dashboard", now ? "enabled" : "disabled"); break; }
           case 'q': g_quit_requested = 1; pthread_mutex_unlock(&dash_mutex); return;
         }
       } else set_msg("CANCELLED");
@@ -1598,6 +1607,7 @@ void dashboard_check_keyboard(void) {
       case '?': case '/': g_page = (g_page == PG_HELP) ? PG_MAIN : PG_HELP; tui_invalidate(); break;
       case 's': case 'S': case 27: g_page = PG_MAIN; g_msg[0] = 0; tui_invalidate(); break;
       case 'u': case 'U': ask_confirm('u', "CLEAR ALL TIMED BLOCKS"); break;
+      case 'm': case 'M': ask_confirm('m', maintenance_enabled() ? "END MAINTENANCE AND LET CALLERS IN AGAIN" : "START MAINTENANCE (NEW CALLERS ARE TURNED AWAY)"); break;
       case 'p': case 'P': set_msg("PALETTE: %s", tui_next_phosphor()); break;
       case 'q': case 'Q': ask_confirm('q', "QUIT TCPSER (HANGS UP CALLERS, SAVES STATS)"); break;
       default: break;

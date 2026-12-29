@@ -977,6 +977,13 @@ def t_tui():
         c.close(); v.close(); pump(0.6)
         assert p.poll() is None, "tcpser died under the terminal dashboard"
         assert b"PWNED" not in out and b"\xc2\x9b" not in out and b"\x1b]" not in out, "caller-controlled control bytes reached the terminal"
+        # M then Y: maintenance on, a new caller gets the notice and is not put through; M then Y again: off
+        os.write(m, b"m"); pump(0.2); os.write(m, b"y"); pump(0.4)
+        c2 = socket.create_connection(("127.0.0.1", cport)); got = rd(c2, 2.0, until=b"LATER"); c2.close()
+        assert b"MAINTENANCE" in got, f"M did not turn maintenance on: caller got {got[:60]!r}"
+        os.write(m, b"m"); pump(0.2); os.write(m, b"y"); pump(0.4)
+        s3 = socket.create_connection(("127.0.0.1", wport)); s3.sendall(b"GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n"); st = rd(s3, 2.0); s3.close()
+        assert b'"maintenance":false' in st.replace(b" ", b""), "M did not turn maintenance off again"
         os.write(m, b"q"); pump(0.3); os.write(m, b"y"); pump(1.0)
         try:
             p.wait(5)

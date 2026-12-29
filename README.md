@@ -204,6 +204,7 @@ Destructive hotkeys ask `y/N`.
 | `G` | Graphs page |
 | `B` | Blocklist + allowlist page (`X` there removes the last allowlist entry) |
 | `U` | Clear all timed blocks |
+| `M` | Maintenance on / off (asks Y/N): new callers get the maintenance screen and never reach the BBS |
 | `P` | Palette: colour / green / amber / white |
 | `?` | Help page |
 | `S` / `Esc` | Back to the main screen / repaint |
